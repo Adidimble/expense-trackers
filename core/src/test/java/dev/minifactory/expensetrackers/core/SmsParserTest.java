@@ -122,6 +122,44 @@ public class SmsParserTest {
         }
     }
 
+    private static final String DR_CR = "Rs.200.00 Dr. from A/C XXXXXX1234 and Cr. to "
+            + "paytmqr@paytm. Ref:634512345678. AvlBal:Rs5012.10";
+
+    @Test
+    public void drCrDebit() {
+        for (String body : new String[] {DR_CR,
+                DR_CR.replace("Dr.", "Dr").replace("Cr.", "Cr")}) {
+            ParsedDebit p = SmsParser.parse("VM-BOBTXN", body, 1234L).orElse(null);
+            assertEquals(body, 20000, p == null ? -1 : p.amountMinor());
+            assertEquals(body, "paytmqr@paytm", p.merchant());
+            assertEquals(body, 1234L, p.occurredAtMillis());
+        }
+    }
+
+    @Test
+    public void drAsATitleIsNotAMarker() {
+        // The merchant is not asserted: the existing rules cut it at the title's full stop.
+        ParsedDebit p = SmsParser.parse(BANK, "Rs 300 paid to Dr. Sharma from A/c XX1234", 5L)
+                .orElse(null);
+        assertEquals(30000, p == null ? -1 : p.amountMinor());
+    }
+
+    @Test
+    public void drCrIncomingFutureOrFailed() {
+        ignored("Rs.500.00 Cr. to your A/C XXXXXX1234 from ramesh@upi. Ref:634512345679. "
+                        + "AvlBal:Rs5512.10",
+                "Rs.500.00 Cr. to A/C XXXXXX1234 and Dr. from ramesh@upi. Ref:634512345679. "
+                        + "AvlBal:Rs5512.10",
+                "Rs.200.00 will be Dr. from A/C XXXXXX1234 on 15-01-26",
+                "Rs.200.00 Dr. from A/C XXXXXX1234 and Cr. to paytmqr@paytm failed. "
+                        + "Ref:634512345678");
+    }
+
+    @Test
+    public void drCrFromANumberSender() {
+        assertFalse(SmsParser.parse("+919876543210", DR_CR, 5L).isPresent());
+    }
+
     @Test
     public void nullAndOversizedInput() {
         assertFalse(SmsParser.parse(null, "Rs 10 debited", 0).isPresent());

@@ -21,6 +21,11 @@ public final class SmsParser {
     private static final Pattern RUPEE = regex(
             "(?<![a-z])(?:rs(?![a-z])\\.?|inr(?![a-z])\\.?|\u20B9) ?:? ?(?=\\d)");
     private static final Pattern ABBREVIATION = regex("\\b(no|a/c|ac|acct)\\.");
+    /** "Dr" meaning debited: only between a rupee amount and "from" an account, never the title. */
+    private static final Pattern DR_MARKER = regex(
+            "(\u20B9\\d+(?:,\\d+)*(?:\\.\\d+)?) ?dr(?![a-z])\\.? ?"
+                    // The account number may be joined on, as in "A/CXX1234".
+                    + "(?=from (?:your )?(?:a/c|acct|account|ac)(?![a-wyz]))");
 
     // Advice appended to genuine alerts, removed before the message is judged.
     private static final Pattern NOT_YOU = regex(
@@ -137,6 +142,7 @@ public final class SmsParser {
         String text = SPACES.matcher(body).replaceAll(" ").trim();
         text = RUPEE.matcher(text).replaceAll("\u20B9");
         text = ABBREVIATION.matcher(text).replaceAll("$1");
+        text = DR_MARKER.matcher(text).replaceAll("$1 debited ");
         text = NOT_YOU.matcher(text).replaceAll("");
         text = WARNING.matcher(text).replaceAll("");
         return CONDITION.matcher(text).replaceAll("");

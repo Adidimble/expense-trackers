@@ -2,32 +2,44 @@ package dev.minifactory.expensetrackers.core;
 
 /** One recorded expense. Amounts are in paise, times in epoch milliseconds. */
 public final class Expense {
+    private final long id;
+    private final long amountMinor;
+    private final String merchant;
+    private final Category category;
+    private final long occurredAtMillis;
+    private final Source source;
+
     public Expense(long id, long amountMinor, String merchant, Category category,
                    long occurredAtMillis, Source source) {
-        throw new UnsupportedOperationException();
+        this.id = id;
+        this.amountMinor = amountMinor;
+        this.merchant = merchant == null ? "" : merchant;
+        this.category = category;
+        this.occurredAtMillis = occurredAtMillis;
+        this.source = source;
     }
 
     public long id() {
-        throw new UnsupportedOperationException();
+        return id;
     }
 
     public long amountMinor() {
-        throw new UnsupportedOperationException();
+        return amountMinor;
     }
 
     public String merchant() {
-        throw new UnsupportedOperationException();
+        return merchant;
     }
 
     public Category category() {
-        throw new UnsupportedOperationException();
+        return category;
     }
 
     public long occurredAtMillis() {
-        throw new UnsupportedOperationException();
+        return occurredAtMillis;
     }
 
     public Source source() {
-        throw new UnsupportedOperationException();
+        return source;
     }
 }

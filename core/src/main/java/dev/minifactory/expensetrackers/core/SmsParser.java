@@ -1,14 +1,252 @@
 package dev.minifactory.expensetrackers.core;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Recognises bank debit messages. */
 public final class SmsParser {
+    /** Far longer than any bank alert; bounds the work done on odd input. */
+    private static final int MAX_LENGTH = 2000;
+    /** Furthest an amount may be from the debit verb it belongs to. */
+    private static final int MAX_GAP = 80;
+    private static final int MAX_MERCHANT = 60;
+
+    private static final Pattern SPACES = Pattern.compile("[\\s\\u00A0\\u2007\\u202F]+");
+    private static final Pattern RUPEE = regex(
+            "(?<![a-z])(?:rs(?![a-z])\\.?|inr(?![a-z])\\.?|\u20B9) ?:? ?(?=\\d)");
+    private static final Pattern ABBREVIATION = regex("\\b(no|a/c|ac|acct)\\.");
+
+    // Advice appended to genuine alerts, removed before the message is judged.
+    private static final Pattern NOT_YOU = regex(
+            "\\b(?:not you\\b|if not\\b|if (?:this |it )?(?:was|is) not\\b"
+                    + "|if you (?:have )?(?:did|do|not|didn't)\\b).*");
+    private static final Pattern WARNING = regex(
+            "\\b(?:(?:never|do not|don't|dont) (?:share|disclose|reveal)"
+                    + "|(?:bank|we) (?:never|will never|does not|do not) (?:ask|call)s?)\\b"
+                    + "[^.!?;]*");
+    private static final Pattern CONDITION = regex("\\bif\\b[^.!?;]*");
+
+    private static final Pattern SENTENCE_END =
+            Pattern.compile("(?<!\\b[A-Za-z])[.!?;](?= |$)");
+
+    private static final String FOREIGN_CODES =
+            "(?:usd|eur|gbp|aed|sgd|aud|cad|jpy|chf|cny|hkd|thb|sar|qar|omr|kwd|bhd|nzd|zar"
+                    + "|myr|lkr|npr)";
+    /** Any of these rejects the whole message. */
+    private static final Pattern REJECT = regex(
+            "\\botp\\b|\\bone[ -]time[ -]?(?:password|passcode|pin)\\b|\\bverification code\\b"
+                    + "|\\b(?:failed|failure|declined|unsuccessful|reversed|reversal|rejected"
+                    + "|cancelled|canceled|insufficient)\\b"
+                    + "|\\bnot (?:been )?(?:processed|completed|successful)\\b"
+                    + "|\\bhas requested\\b|\\bis requesting\\b|\\bcollect request\\b"
+                    + "|\\b" + FOREIGN_CODES + " ?\\.?\\d|\\d ?" + FOREIGN_CODES + "\\b"
+                    + "|[$\u20AC\u00A3\u00A5] ?\\d");
+    /** Any of these rejects the sentence that holds the debit verb. */
+    private static final Pattern NOT_A_SPEND = regex(
+            "\\brefund|\\bwe(?:'ve| have)? received\\b|\\b(?:is|was|been) received\\b"
+                    + "|\\b(?:sent|paid|transferred) (?:to )?you\\b|\\bto you\\b"
+                    + "|\\bapply now\\b|\\bpre-?approved\\b");
+
+    private static final Pattern VERB = regex(
+            "\\b(?:debited|spent|sent|withdrawn|paid|deducted|charged|transferred"
+                    + "|debit of|purchase of|used(?= (?:for|at)\\b))\\b");
+    /** Words before a verb that show the debit has not happened. */
+    private static final Pattern NOT_COMPLETED = regex(
+            "\\b(?:will|shall|would|can|could|may|might|must|should|to|not|when|once|being|get)"
+                    + "(?: (?:be|get|have|been|being|also|now|automatically))*(?: auto)?[ -]?$");
+    private static final Pattern CREDIT = regex("\\b(?:credited|received|deposited)\\b");
+
+    private static final Pattern AMOUNT =
+            Pattern.compile("\u20B9(\\d+(?:,\\d+)*(?:\\.\\d+)?)");
+    private static final Pattern WORD_BREAK = Pattern.compile("[ :=()\\-]+");
+    private static final Set<String> BALANCE_LABELS = words(
+            "bal balance avlbal avbal limit lmt avl avbl available outstanding o/s due");
+    private static final Set<String> FILLERS = words(
+            "is of now in on for your the a/c ac acct account card as after this txn "
+                    + "transaction amt amount total min minimum dt date");
+    private static final Pattern TRAILING_BALANCE = regex(
+            "^ (?:is )?(?:the |your )?(?:avl|avbl|available)\\b[^\u20B90-9]{0,15}(?:\\.|$)");
+
+    private static final Pattern VPA = regex(
+            "\\bvpa[ :\\-]{0,3}([a-z0-9._\\-]+@[a-z0-9._\\-]*[a-z0-9])");
+    /** Where a merchant name may start, in order of preference. */
+    private static final Pattern[] MERCHANT_LEADS = {
+        regex("\\bat "), regex("\\bto (?:vpa )?"), regex("\\btowards "), regex("\\binfo ?[:\\-] ?")
+    };
+    private static final Pattern MERCHANT_END = regex(
+            " (?:on|via|ref|refno|upi|avl|avbl|available|bal|is|was|has|from|using|dated|for"
+                    + "|with|by|thru|through|not|if|info|could|will|would|shall|did)\\b"
+                    + "| (?:failed|declined|reversed|unsuccessful|cancelled|canceled)"
+                    + "(?= ?(?:[.,;!()\\-]|$)| due| and)"
+                    + "| and (?=credited|debited)| ?[,;(!?|]|(?<!\\b[a-z])\\.(?= |$)| - ");
+    private static final Pattern NOT_A_MERCHANT = regex(
+            "^(?:(?:your|you|block|report|dispute|know|check|avoid)\\b|\\d{1,2}[:/\\-]|\\d+$|\u20B9)");
+    /** The "; NAME credited" form. */
+    private static final Pattern PAYEE_CREDITED = regex(
+            "; ?([a-z0-9][a-z0-9 .&'\\-]{0,58}?) credited\\b");
+
     private SmsParser() {
     }
 
     /** Returns the debit, or empty when the message is not an expense. */
     public static Optional<ParsedDebit> parse(String sender, String body, long sentAtMillis) {
-        throw new UnsupportedOperationException();
+        if (sender == null || body == null || body.length() > MAX_LENGTH || !hasLetter(sender)) {
+            return Optional.empty();
+        }
+        String text = normalise(body);
+        int[] merchant = findMerchant(text);
+        // Judge the message with the merchant blanked, so that its name cannot exclude it.
+        String judged = merchant == null ? text : blank(text, merchant[0], merchant[1]);
+        if (REJECT.matcher(judged).find()) {
+            return Optional.empty();
+        }
+        long amount = findDebitAmount(judged);
+        if (amount <= 0) {
+            return Optional.empty();
+        }
+        String name = merchant == null ? "" : text.substring(merchant[0], merchant[1]);
+        return Optional.of(new ParsedDebit(amount, name, sentAtMillis));
+    }
+
+    private static String normalise(String body) {
+        String text = SPACES.matcher(body).replaceAll(" ").trim();
+        text = RUPEE.matcher(text).replaceAll("\u20B9");
+        text = ABBREVIATION.matcher(text).replaceAll("$1");
+        text = NOT_YOU.matcher(text).replaceAll("");
+        text = WARNING.matcher(text).replaceAll("");
+        return CONDITION.matcher(text).replaceAll("");
+    }
+
+    /** Returns the amount of the first completed debit in paise, or 0 if there is none. */
+    private static long findDebitAmount(String text) {
+        Matcher end = SENTENCE_END.matcher(text);
+        int start = 0;
+        while (start < text.length()) {
+            int stop = end.find() ? end.end() : text.length();
+            long amount = debitInSentence(text.substring(start, stop).trim());
+            if (amount > 0) {
+                return amount;
+            }
+            start = stop;
+        }
+        return 0;
+    }
+
+    private static long debitInSentence(String sentence) {
+        if (NOT_A_SPEND.matcher(sentence).find()) {
+            return 0;
+        }
+        List<int[]> spans = new ArrayList<>();
+        List<Long> values = new ArrayList<>();
+        Matcher amounts = AMOUNT.matcher(sentence);
+        while (amounts.find()) {
+            if (isBalance(sentence, amounts.start(), amounts.end())) {
+                continue;
+            }
+            try {
+                values.add(Money.parseMinor(amounts.group(1)));
+                spans.add(new int[] {amounts.start(), amounts.end()});
+            } catch (IllegalArgumentException ignored) {
+                // Zero, too precise or too large: not a usable amount.
+            }
+        }
+        Matcher verb = VERB.matcher(sentence);
+        while (verb.find()) {
+            String before = sentence.substring(Math.max(0, verb.start() - 40), verb.start());
+            if (NOT_COMPLETED.matcher(before).find()) {
+                continue;
+            }
+            // "Rs 5 credited ... sent by" is money coming in; an explicit "debited" is not.
+            if (!verb.group().equalsIgnoreCase("debited")
+                    && CREDIT.matcher(sentence.substring(0, verb.start())).find()) {
+                continue;
+            }
+            long best = 0;
+            int bestGap = MAX_GAP + 1;
+            for (int i = 0; i < spans.size(); i++) {
+                boolean after = spans.get(i)[0] >= verb.end();
+                int gap = after ? spans.get(i)[0] - verb.end() : verb.start() - spans.get(i)[1];
+                if (gap >= 0 && (gap < bestGap || (after && gap == bestGap))) {
+                    best = values.get(i);
+                    bestGap = gap;
+                }
+            }
+            if (best > 0) {
+                return best;
+            }
+        }
+        return 0;
+    }
+
+    /** True when the amount at [start, end) is a balance, limit or amount due. */
+    private static boolean isBalance(String sentence, int start, int end) {
+        String[] before = WORD_BREAK.split(
+                sentence.substring(Math.max(0, start - 60), start).toLowerCase(java.util.Locale.ROOT));
+        for (int i = before.length - 1; i >= 0; i--) {
+            String word = before[i].endsWith(".")
+                    ? before[i].substring(0, before[i].length() - 1) : before[i];
+            if (BALANCE_LABELS.contains(word)) {
+                return true;
+            }
+            // Account numbers and dates may sit between a label and its amount.
+            boolean number = word.matches("[x*]*[0-9].*|[x*]+[0-9]+") && word.indexOf('\u20B9') < 0;
+            if (!word.isEmpty() && !number && !FILLERS.contains(word)) {
+                break;
+            }
+        }
+        return TRAILING_BALANCE.matcher(sentence.substring(end)).find();
+    }
+
+    /** Returns the start and end of the merchant name, or null. */
+    private static int[] findMerchant(String text) {
+        Matcher vpa = VPA.matcher(text);
+        if (vpa.find()) {
+            return new int[] {vpa.start(1), vpa.end(1)};
+        }
+        for (Pattern lead : MERCHANT_LEADS) {
+            Matcher m = lead.matcher(text);
+            while (m.find()) {
+                int from = m.end();
+                String rest = text.substring(from, Math.min(text.length(), from + MAX_MERCHANT));
+                Matcher stop = MERCHANT_END.matcher(rest);
+                String name = (stop.find() ? rest.substring(0, stop.start()) : rest).trim();
+                if (!name.isEmpty() && !NOT_A_MERCHANT.matcher(name).find()) {
+                    return new int[] {from, from + name.length()};
+                }
+            }
+        }
+        Matcher payee = PAYEE_CREDITED.matcher(text);
+        return payee.find() ? new int[] {payee.start(1), payee.end(1)} : null;
+    }
+
+    private static String blank(String text, int start, int end) {
+        StringBuilder out = new StringBuilder(text);
+        for (int i = start; i < end; i++) {
+            out.setCharAt(i, '_');
+        }
+        return out.toString();
+    }
+
+    private static boolean hasLetter(String sender) {
+        for (int i = 0; i < sender.length(); i++) {
+            if (Character.isLetter(sender.charAt(i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Pattern regex(String pattern) {
+        return Pattern.compile(pattern, Pattern.CASE_INSENSITIVE);
+    }
+
+    private static Set<String> words(String list) {
+        return new HashSet<>(Arrays.asList(list.split(" ")));
     }
 }

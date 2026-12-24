@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Expense Trackers</string>
+    <string name="sms_permission_denied">SMS detection is off. You can still add expenses manually.</string>
+    <string name="hint_amount">Amount</string>
+    <string name="hint_merchant">Merchant or note</string>
+    <string name="pick_date">Date</string>
+    <string name="save">Save</string>
+    <string name="delete">Delete</string>
+    <string name="scan_sms">Scan SMS</string>
+    <string name="source_sms">SMS</string>
+</resources>

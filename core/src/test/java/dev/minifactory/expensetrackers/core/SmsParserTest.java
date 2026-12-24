@@ -64,6 +64,65 @@ public class SmsParserTest {
     }
 
     @Test
+    public void marketingIsNotADebit() {
+        for (String body : new String[] {
+                "Flat Rs.200 off on your purchase of Rs.999 at Myntra. Shop now!",
+                "Flat Rs 500 off on orders paid online. Shop now!",
+                "Customers who spent Rs 5000 won a voucher"}) {
+            assertFalse(body, SmsParser.parse("AD-MYNTRA", body, 5L).isPresent());
+        }
+    }
+
+    @Test
+    public void futureDebits() {
+        ignored("Upcoming debit of Rs.649 from A/c XX1234 towards NETFLIX on 15-01-26.",
+                "Your A/c XX1234 is scheduled for a debit of Rs.649 on 15-01-26.");
+    }
+
+    @Test
+    public void failedAfterTheMerchant() {
+        ignored("Transaction of Rs 500 debited at AMAZON failed as your card is blocked",
+                "Transaction of Rs 500 debited at AMAZON declined as your card is blocked");
+    }
+
+    @Test
+    public void incomingToTheAccount() {
+        ignored("Rs 5000 has been transferred to your A/c XX1234 by NEFT",
+                "Rs 5000 paid to your account XX1234",
+                "Rs 5000 sent to your A/c XX1234");
+        debit("Rs 5000 transferred from your A/c XX1234", 500000, "");
+        debit("Rs 5000 has been debited in your A/c XX1234", 500000, "");
+    }
+
+    @Test
+    public void bareAmounts() {
+        String body = "Dear UPI user A/C X1234 debited by 250.0 on date 12Jan26 trf to RAMESH "
+                + "Refno 601234567890. If not u? call 1800111109. -SBI";
+        ParsedDebit p = SmsParser.parse("VM-SBIUPI", body, 5L).orElse(null);
+        assertEquals(25000, p == null ? -1 : p.amountMinor());
+        assertEquals("RAMESH", p.merchant());
+        ignored("A/c X1234 debited by 12Jan26", "A/c X1234 debited by 20.00 USD");
+    }
+
+    @Test
+    public void otpWordingAloneRejects() {
+        debit("Rs 500 spent on card x1 at AMAZON", 50000, "AMAZON");
+        ignored("123456 is OTP. Rs 500 spent on card x1 at AMAZON",
+                "123456 is your one-time password. Rs 500 spent on card x1 at AMAZON",
+                "123456 is your verification code. Rs 500 spent on card x1 at AMAZON");
+    }
+
+    @Test
+    public void eachStatusWordAloneRejects() {
+        String control = "Rs 250 debited from A/c XX1234 to VPA swiggy@icici";
+        debit(control + ".", 25000, "swiggy@icici");
+        for (String word : new String[] {"failed", "failure", "declined", "unsuccessful",
+                "rejected", "cancelled", "insufficient"}) {
+            ignored(control + " " + word + ".");
+        }
+    }
+
+    @Test
     public void nullAndOversizedInput() {
         assertFalse(SmsParser.parse(null, "Rs 10 debited", 0).isPresent());
         assertFalse(SmsParser.parse(BANK, null, 0).isPresent());

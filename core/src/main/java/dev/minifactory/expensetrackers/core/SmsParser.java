@@ -46,7 +46,11 @@ public final class SmsParser {
                     + "|\\bnot (?:been )?(?:processed|completed|successful)\\b"
                     + "|\\bhas requested\\b|\\bis requesting\\b|\\bcollect request\\b"
                     + "|\\b" + FOREIGN_CODES + " ?\\.?\\d|\\d ?" + FOREIGN_CODES + "\\b"
-                    + "|[$\u20AC\u00A3\u00A5] ?\\d");
+                    + "|[$\u20AC\u00A3\u00A5] ?\\d"
+                    // Promotional text.
+                    + "|\u20B9\\d+(?:,\\d+)*(?:\\.\\d+)? off\\b|\\d ?% ?off\\b|\\bflat (?:\u20B9|rs\\b)"
+                    + "|\\b(?:shop|buy|order) now\\b|\\buse code\\b|\\bcoupon|\\bdiscount"
+                    + "|\\bon your (?:next )?purchase of\\b|\\bon orders\\b|\\bcustomers who spent\\b");
     /** Any of these rejects the sentence that holds the debit verb. */
     private static final Pattern NOT_A_SPEND = regex(
             "\\brefund|\\bwe(?:'ve| have)? received\\b|\\b(?:is|was|been) received\\b"
@@ -59,7 +63,22 @@ public final class SmsParser {
     /** Words before a verb that show the debit has not happened. */
     private static final Pattern NOT_COMPLETED = regex(
             "\\b(?:will|shall|would|can|could|may|might|must|should|to|not|when|once|being|get)"
-                    + "(?: (?:be|get|have|been|being|also|now|automatically))*(?: auto)?[ -]?$");
+                    + "(?: (?:be|get|have|been|being|also|now|automatically))*(?: auto)?[ -]?$"
+                    + "|\\b(?:upcoming|scheduled|forthcoming|due for)"
+                    + "(?: (?:for|to|be|a|an|the|auto))*[ -]?$");
+    /** Money arriving in the reader's own account; an explicit "debited" overrides it. */
+    private static final Pattern INCOMING = regex(
+            "\\b(?:(?:transferred|paid|sent|deposited) (?:in)?to your (?:[a-z]+ ){0,3}?"
+                    + "(?:a/c|ac|acct|account|card|wallet)"
+                    + "|(?:in|into) your (?:[a-z]+ ){0,3}?(?:a/c|ac|acct|account))\\b");
+    /** An amount with no currency marker, trusted only straight after "debited by/for/with". */
+    private static final Pattern BARE_AMOUNT = regex(
+            "\\bdebited (?:by|for|with) (\\d+(?:,\\d+)*(?:\\.\\d+)?)"
+                    // Not part of a longer token, date or account number.
+                    + "(?![a-z0-9_/*@%]|[.,:\\-][a-z0-9]| ?[x*]{2}"
+                    + "| ?(?:(?:st|nd|rd|th) )?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)"
+                    + "[a-z]*\\b"
+                    + "| ?" + FOREIGN_CODES + "\\b| ?[$\u20AC\u00A3\u00A5])");
     private static final Pattern CREDIT = regex("\\b(?:credited|received|deposited)\\b");
 
     private static final Pattern AMOUNT =
@@ -82,8 +101,8 @@ public final class SmsParser {
     private static final Pattern MERCHANT_END = regex(
             " (?:on|via|ref|refno|upi|avl|avbl|available|bal|is|was|has|from|using|dated|for"
                     + "|with|by|thru|through|not|if|info|could|will|would|shall|did)\\b"
-                    + "| (?:failed|declined|reversed|unsuccessful|cancelled|canceled)"
-                    + "(?= ?(?:[.,;!()\\-]|$)| due| and)"
+                    + "| (?:failed|failure|declined|reversed|unsuccessful|rejected|cancelled"
+                    + "|canceled|insufficient)\\b"
                     + "| and (?=credited|debited)| ?[,;(!?|]|(?<!\\b[a-z])\\.(?= |$)| - ");
     private static final Pattern NOT_A_MERCHANT = regex(
             "^(?:(?:your|you|block|report|dispute|know|check|avoid)\\b|\\d{1,2}[:/\\-]|\\d+$|\u20B9)");
@@ -156,6 +175,16 @@ public final class SmsParser {
                 // Zero, too precise or too large: not a usable amount.
             }
         }
+        Matcher bare = BARE_AMOUNT.matcher(sentence);
+        while (bare.find()) {
+            try {
+                values.add(Money.parseMinor(bare.group(1)));
+                spans.add(new int[] {bare.start(1), bare.end(1)});
+            } catch (IllegalArgumentException ignored) {
+                // Zero, too precise or too large: not a usable amount.
+            }
+        }
+        boolean incoming = INCOMING.matcher(sentence).find();
         Matcher verb = VERB.matcher(sentence);
         while (verb.find()) {
             String before = sentence.substring(Math.max(0, verb.start() - 40), verb.start());
@@ -164,7 +193,7 @@ public final class SmsParser {
             }
             // "Rs 5 credited ... sent by" is money coming in; an explicit "debited" is not.
             if (!verb.group().equalsIgnoreCase("debited")
-                    && CREDIT.matcher(sentence.substring(0, verb.start())).find()) {
+                    && (incoming || CREDIT.matcher(sentence.substring(0, verb.start())).find())) {
                 continue;
             }
             long best = 0;
@@ -213,9 +242,11 @@ public final class SmsParser {
             Matcher m = lead.matcher(text);
             while (m.find()) {
                 int from = m.end();
-                String rest = text.substring(from, Math.min(text.length(), from + MAX_MERCHANT));
+                // Look past the cap, so that a word straddling it still ends the name.
+                String rest = text.substring(from, Math.min(text.length(), from + MAX_MERCHANT + 20));
                 Matcher stop = MERCHANT_END.matcher(rest);
-                String name = (stop.find() ? rest.substring(0, stop.start()) : rest).trim();
+                int length = stop.find() ? stop.start() : rest.length();
+                String name = rest.substring(0, Math.min(length, MAX_MERCHANT)).trim();
                 if (!name.isEmpty() && !NOT_A_MERCHANT.matcher(name).find()) {
                     return new int[] {from, from + name.length()};
                 }

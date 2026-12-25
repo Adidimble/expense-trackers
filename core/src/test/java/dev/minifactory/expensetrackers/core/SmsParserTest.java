@@ -95,6 +95,21 @@ public class SmsParserTest {
     }
 
     @Test
+    public void creditedToYourAccountAfterTheVerb() {
+        ignored("Rs.500.00 sent by RAHUL KUMAR has been credited to your A/c XX1234",
+                "Rs 500 transferred by X credited to your account",
+                "Rs 500 transferred by RAHUL KUMAR is credited to your account XX1234",
+                "Your A/c XX1234 is credited with Rs 500 sent by RAHUL KUMAR",
+                "Rs 500 sent by RAHUL KUMAR is credited to ur HDFC Bank savings A/cXX1234");
+        debit("Your A/c X9876 is debited for Rs 500 on 12Jan26 and credited to a/c X1111 "
+                + "(UPI Ref no 601234567891)", 50000, "a/c X1111");
+        debit("Rs 500.00 debited from A/c XX1234 and credited to ramesh@upi", 50000,
+                "ramesh@upi");
+        debit("Rs.200.00 Dr. from A/C XXXXXX1234 and Cr. to paytmqr@paytm. Ref:634512345678. "
+                + "AvlBal:Rs5012.10", 20000, "paytmqr@paytm");
+    }
+
+    @Test
     public void bareAmounts() {
         String body = "Dear UPI user A/C X1234 debited by 250.0 on date 12Jan26 trf to RAMESH "
                 + "Refno 601234567890. If not u? call 1800111109. -SBI";

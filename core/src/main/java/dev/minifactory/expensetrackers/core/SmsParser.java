@@ -82,7 +82,10 @@ public final class SmsParser {
     private static final Pattern INCOMING = regex(
             "\\b(?:(?:transferred|paid|sent|deposited) (?:in)?to your (?:[a-z]+ ){0,3}?"
                     + "(?:a/c|ac|acct|account|card|wallet)"
-                    + "|(?:in|into) your (?:[a-z]+ ){0,3}?(?:a/c|ac|acct|account))\\b");
+                    + "|(?:in|into) your (?:[a-z]+ ){0,3}?(?:a/c|ac|acct|account))\\b"
+                    // Also "credited to your A/c"; the number may be joined on ("A/cXX1234").
+                    + "|\\bcredited (?:to|in|into) (?:your|ur) (?:[a-z]+ ){0,3}?"
+                    + "(?:a/c|acct|account|ac|card|wallet)(?![a-wyz])");
     /** An amount with no currency marker, trusted only straight after "debited by/for/with". */
     private static final Pattern BARE_AMOUNT = regex(
             "\\bdebited (?:by|for|with) (\\d+(?:,\\d+)*(?:\\.\\d+)?)"
@@ -120,7 +123,7 @@ public final class SmsParser {
     /** Connector words left at the end of a name, as in "LIC premium of". */
     private static final Pattern DANGLING = regex("(?: (?:of|for|with|by))+$");
     private static final Pattern NOT_A_MERCHANT = regex(
-            "^(?:(?:your|you|block|report|dispute|know|check|avoid)\\b|\\d{1,2}[:/\\-]|\\d+$|\u20B9)");
+            "^(?:(?:your|ur|you|block|report|dispute|know|check|avoid)\\b|\\d{1,2}[:/\\-]|\\d+$|\u20B9)");
     /** The "; NAME credited" form. */
     private static final Pattern PAYEE_CREDITED = regex(
             "; ?([a-z0-9][a-z0-9 .&'\\-]{0,58}?) credited\\b");

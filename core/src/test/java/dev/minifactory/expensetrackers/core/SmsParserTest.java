@@ -261,6 +261,37 @@ public class SmsParserTest {
     }
 
     @Test
+    public void merchantComesFromTheDebitSentence() {
+        debit("Sent Rs.80.00 From HDFC Bank A/C x1234 To RAMESH TEA STALL On 12/01/26. "
+                + "For queries write at support@hdfcbank.com", 8000, "RAMESH TEA STALL");
+        debit("Rs 500.00 debited from A/c XX1234. For queries write at support@hdfcbank.com",
+                50000, "");
+        debit("Rs 500.00 debited from A/c XX1234. Info: AMAZON", 50000, "AMAZON");
+    }
+
+    @Test
+    public void otpSafetyFooterOnARealDebit() {
+        String spend = "Rs.250.00 debited from A/c XX1234 to VPA swiggy@icici. ";
+        ParsedDebit p = SmsParser.parse("VM-SBIINB",
+                spend + "SBI never asks for your OTP or PIN.", 5L).orElse(null);
+        assertEquals(25000, p == null ? -1 : p.amountMinor());
+        assertEquals("swiggy@icici", p.merchant());
+        debit(spend + "Bank will not ask for OTP, PIN or CVV.", 25000, "swiggy@icici");
+        debit(spend + "Please do not share your OTP with anyone.", 25000, "swiggy@icici");
+        debit("Rs.250.00 debited from A/c XX1234, SBI never asks for your OTP", 25000, "");
+    }
+
+    @Test
+    public void realOtpMessagesStayIgnored() {
+        ignored("123456 is your OTP for purchase of Rs 500.00 at AMAZON on card x4321. "
+                        + "SBI never asks for your OTP.",
+                "OTP is 123456 for Rs 500.00 to be debited from A/c XX1234. "
+                        + "Do not share your OTP with anyone.",
+                "Do not share OTP 123456 with anyone. Rs 500.00 spent on card x4321 at AMAZON "
+                        + "needs this OTP.");
+    }
+
+    @Test
     public void nullAndOversizedInput() {
         assertFalse(SmsParser.parse(null, "Rs 10 debited", 0).isPresent());
         assertFalse(SmsParser.parse(BANK, null, 0).isPresent());

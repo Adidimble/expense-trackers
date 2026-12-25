@@ -36,6 +36,18 @@ public final class SmsParser {
                     + "|(?:bank|we) (?:never|will never|does not|do not) (?:ask|call)s?)\\b"
                     + "[^.!?;]*");
     private static final Pattern CONDITION = regex("\\bif\\b[^.!?;]*");
+    /** "SBI never asks for your OTP": the advice ends before any comma or dash leading to a debit. */
+    private static final Pattern ADVICE = regex(
+            "\\b(?:never|do not|don't|dont|does not|will not|won't)\\b(?: [a-z]+){0,3}?"
+                    + " (?:ask|share|disclose|reveal|request|call for)s?\\b"
+                    + "(?:(?!(?:,| -|- |[\u2013\u2014])[^.!?;,]*?(?:\u20B9\\d|\\b(?:debit|debited"
+                    + "|spent|sent|withdrawn|paid|deducted|charged|transferred|purchase)\\b))"
+                    + "[^.!?;])*");
+    private static final Pattern SECRET = regex("\\b(?:otp|pin|cvv|password|passcode)s?\\b");
+    private static final Pattern CLAUSE_END = regex("[.!?;,](?= |$)| -|- |[\u2013\u2014]");
+    /** A 4 to 8 digit number that is not an amount or part of a date or longer token. */
+    private static final Pattern CODE = regex(
+            "(?<![\\w\u20B9.,/\\-])\\d{4,8}(?![\\w/]|[.,\\-]\\d)");
 
     private static final Pattern SENTENCE_END =
             Pattern.compile("(?<!\\b[A-Za-z])[.!?;](?= |$)");
@@ -43,9 +55,13 @@ public final class SmsParser {
     private static final String FOREIGN_CODES =
             "(?:usd|eur|gbp|aed|sgd|aud|cad|jpy|chf|cny|hkd|thb|sar|qar|omr|kwd|bhd|nzd|zar"
                     + "|myr|lkr|npr)";
+    private static final String OTP_WORDING =
+            "\\botp\\b|\\bone[ -]time[ -]?(?:password|passcode|pin)\\b|\\bverification code\\b";
+    /** Checked with the merchant left in: "at SHOP needs this OTP" must not hide it. */
+    private static final Pattern OTP = regex(OTP_WORDING);
     /** Any of these rejects the whole message. */
     private static final Pattern REJECT = regex(
-            "\\botp\\b|\\bone[ -]time[ -]?(?:password|passcode|pin)\\b|\\bverification code\\b"
+            OTP_WORDING
                     + "|\\b(?:failed|failure|declined|unsuccessful|reversed|reversal|rejected"
                     + "|cancelled|canceled|insufficient)\\b"
                     + "|\\bnot (?:been )?(?:processed|completed|successful)\\b"
@@ -113,6 +129,10 @@ public final class SmsParser {
     private static final Pattern[] MERCHANT_LEADS = {
         regex("\\bat "), regex("\\bto (?:vpa )?"), regex("\\btowards "), regex("\\binfo ?[:\\-] ?")
     };
+    /** A customer-help sentence, whose address or number is never the merchant. */
+    private static final Pattern HELP = regex(
+            "\\b(?:query|queries|help|helpline|support|complaints?|disputes?|write (?:to|at)"
+                    + "|call|visit)\\b");
     private static final Pattern MERCHANT_END = regex(
             " (?:on|via|ref|refno|upi|avl|avbl|available|bal|is|was|has|from|using|dated|for"
                     + "|with|by|thru|through|not|if|info|could|will|would|shall|did)\\b"
@@ -140,7 +160,7 @@ public final class SmsParser {
         int[] merchant = findMerchant(text);
         // Judge the message with the merchant blanked, so that its name cannot exclude it.
         String judged = merchant == null ? text : blank(text, merchant[0], merchant[1]);
-        if (REJECT.matcher(judged).find()) {
+        if (OTP.matcher(text).find() || REJECT.matcher(judged).find()) {
             return Optional.empty();
         }
         String usable = withoutPromotions(text);
@@ -164,8 +184,32 @@ public final class SmsParser {
         text = ABBREVIATION.matcher(text).replaceAll("$1");
         text = DR_MARKER.matcher(text).replaceAll("$1 debited ");
         text = NOT_YOU.matcher(text).replaceAll("");
+        // Before WARNING, which would also take a debit joined on by a comma.
+        text = withoutAdvice(text);
         text = WARNING.matcher(text).replaceAll("");
         return CONDITION.matcher(text).replaceAll("");
+    }
+
+    /** Removes security advice about OTPs and PINs, unless its clause carries a code. */
+    private static String withoutAdvice(String text) {
+        Matcher advice = ADVICE.matcher(text);
+        StringBuilder out = new StringBuilder();
+        int copied = 0;
+        while (advice.find()) {
+            if (!SECRET.matcher(advice.group()).find()) {
+                continue;
+            }
+            int clause = 0;
+            Matcher end = CLAUSE_END.matcher(text.substring(0, advice.start()));
+            while (end.find()) {
+                clause = end.end();
+            }
+            if (!CODE.matcher(text.substring(clause, advice.end())).find()) {
+                out.append(text, copied, advice.start());
+                copied = advice.end();
+            }
+        }
+        return out.append(text.substring(copied)).toString();
     }
 
     /**
@@ -180,7 +224,7 @@ public final class SmsParser {
         while (start < text.length()) {
             int stop = end.find() ? end.end() : text.length();
             String sentence = text.substring(start, stop).trim();
-            int[] merchant = findMerchant(sentence);
+            int[] merchant = searchMerchant(sentence);
             String judged = merchant == null
                     ? sentence : blank(sentence, merchant[0], merchant[1]);
             if (PROMOTION.matcher(judged).find()) {
@@ -283,8 +327,39 @@ public final class SmsParser {
         return TRAILING_BALANCE.matcher(sentence.substring(end)).find();
     }
 
-    /** Returns the start and end of the merchant name, or null. */
+    /**
+     * Returns the start and end of the merchant name, or null. The sentence holding the debit
+     * is searched first; failing that, the whole text without its customer-help sentences.
+     */
     private static int[] findMerchant(String text) {
+        StringBuilder elsewhere = new StringBuilder(text);
+        Matcher end = SENTENCE_END.matcher(text);
+        boolean debitSeen = false;
+        int start = 0;
+        while (start < text.length()) {
+            int stop = end.find() ? end.end() : text.length();
+            String sentence = text.substring(start, stop);
+            int[] merchant = searchMerchant(sentence);
+            String judged = merchant == null
+                    ? sentence : blank(sentence, merchant[0], merchant[1]);
+            if (!debitSeen && debitInSentence(judged.trim()) > 0) {
+                if (merchant != null) {
+                    return new int[] {start + merchant[0], start + merchant[1]};
+                }
+                debitSeen = true;
+            } else if (HELP.matcher(sentence).find()) {
+                for (int i = start; i < stop; i++) {
+                    elsewhere.setCharAt(i, ' ');
+                }
+            }
+            start = stop;
+        }
+        // The whole text, so that "; NAME credited" can span a sentence end.
+        return searchMerchant(elsewhere.toString());
+    }
+
+    /** Returns the first merchant name in the text by order of lead, or null. */
+    private static int[] searchMerchant(String text) {
         Matcher vpa = VPA.matcher(text);
         if (vpa.find()) {
             return new int[] {vpa.start(1), vpa.end(1)};

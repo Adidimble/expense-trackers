@@ -16,6 +16,11 @@ public final class Money {
             throw new IllegalArgumentException("Amount is missing");
         }
         String s = text.trim();
+        // Commas only group whole rupees, and the last group has exactly three digits.
+        if (s.indexOf(',') >= 0
+                && !s.matches("\\d{1,3}(?:,\\d{2,3})*,\\d{3}(?:\\.\\d*)?")) {
+            throw new IllegalArgumentException("Misplaced comma");
+        }
         long value = 0;
         int digits = 0;
         int decimals = -1; // -1 until the decimal point is seen
@@ -29,8 +34,7 @@ public final class Money {
                 digits++;
             } else if (c == '.' && decimals < 0) {
                 decimals = 0;
-            } else if (!(c == ',' && decimals < 0 && i > 0 && isDigit(s.charAt(i - 1))
-                    && i + 1 < s.length() && isDigit(s.charAt(i + 1)))) {
+            } else if (c != ',') {
                 throw new IllegalArgumentException("Not a number");
             }
         }
@@ -44,10 +48,6 @@ public final class Money {
             throw new IllegalArgumentException("Amount must be more than zero");
         }
         return value;
-    }
-
-    private static boolean isDigit(char c) {
-        return c >= '0' && c <= '9';
     }
 
     private static long append(long value, int digit) {

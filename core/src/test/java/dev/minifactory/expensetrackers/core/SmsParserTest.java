@@ -161,6 +161,75 @@ public class SmsParserTest {
     }
 
     @Test
+    public void creditedBack() {
+        ignored("Rs 500 debited from A/c XX1234 on 12-01-26 has been credited back to your "
+                        + "account.",
+                "Rs 500 debited from A/c XX1234, amount credited back",
+                "Rs 500 debited at AMAZON credited back");
+        debit("Your A/c X9876 is debited for Rs 500 on 12Jan26 and credited to a/c X1111 "
+                + "(UPI Ref no 601234567891)", 50000, "a/c X1111");
+    }
+
+    @Test
+    public void merchantEndsBeforeAnAmount() {
+        debit("Paid to Swiggy Rs.250 via UPI", 25000, "Swiggy");
+        debit("A/c XX1234 debited towards LIC premium of Rs 5000", 500000, "LIC premium");
+    }
+
+    // Each excluded wording is the only difference from a control that is recorded.
+
+    @Test
+    public void refundWordingAloneRejects() {
+        ignored("Refund of Rs 499 for your order paid on card x4321 is processed");
+        debit("Rs 499 for your order paid on card x4321 is processed", 49900, "");
+    }
+
+    @Test
+    public void weHaveReceivedAloneRejects() {
+        ignored("Rs 499 debited from A/c XX1234 and we have received it");
+        debit("Rs 499 debited from A/c XX1234", 49900, "");
+    }
+
+    @Test
+    public void isReceivedAloneRejects() {
+        ignored("Payment of Rs 499 debited from A/c XX1234 is received");
+        debit("Payment of Rs 499 debited from A/c XX1234", 49900, "");
+    }
+
+    @Test
+    public void wasReceivedAloneRejects() {
+        ignored("Payment of Rs 499 debited from A/c XX1234 was received");
+        debit("Payment of Rs 499 debited from A/c XX1234", 49900, "");
+    }
+
+    @Test
+    public void beenReceivedAloneRejects() {
+        ignored("Payment of Rs 499 debited from A/c XX1234 has been received");
+        debit("Payment of Rs 499 debited from A/c XX1234", 49900, "");
+    }
+
+    @Test
+    public void promotionalFooterOnARealDebit() {
+        String spend = "Rs.500 spent on HDFC Bank Card x4321 at AMAZON on 2026-01-12. ";
+        for (String footer : new String[] {"Get 10% off on your next order",
+                "Avail a discount on your next order", "Your coupon is waiting",
+                "Use code SAVE10", "Shop now!", "Shop now at MYNTRA"}) {
+            debit(spend + footer, 50000, "AMAZON");
+        }
+    }
+
+    @Test
+    public void promotionWithoutAnAccountDebit() {
+        ignored("Get 10% off on purchase of Rs 500 at AMAZON",
+                "Flat 20% off this week. Purchase of Rs 999 at MYNTRA gets free delivery.");
+    }
+
+    @Test
+    public void badlyGroupedAmount() {
+        ignored("Rs 12,50 debited from A/c XX1234");
+    }
+
+    @Test
     public void nullAndOversizedInput() {
         assertFalse(SmsParser.parse(null, "Rs 10 debited", 0).isPresent());
         assertFalse(SmsParser.parse(BANK, null, 0).isPresent());

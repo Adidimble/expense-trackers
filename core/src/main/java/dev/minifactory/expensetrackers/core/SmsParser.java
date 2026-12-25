@@ -52,10 +52,17 @@ public final class SmsParser {
                     + "|\\bhas requested\\b|\\bis requesting\\b|\\bcollect request\\b"
                     + "|\\b" + FOREIGN_CODES + " ?\\.?\\d|\\d ?" + FOREIGN_CODES + "\\b"
                     + "|[$\u20AC\u00A3\u00A5] ?\\d"
-                    // Promotional text.
-                    + "|\u20B9\\d+(?:,\\d+)*(?:\\.\\d+)? off\\b|\\d ?% ?off\\b|\\bflat (?:\u20B9|rs\\b)"
+                    // The money came back, whatever was debited.
+                    + "|\\bcredited back\\b");
+    /** Promotional phrases; see withoutPromotions. */
+    private static final Pattern PROMOTION = regex(
+            "\u20B9\\d+(?:,\\d+)*(?:\\.\\d+)? off\\b|\\d ?% ?off\\b|\\bflat (?:\u20B9|rs\\b)"
                     + "|\\b(?:shop|buy|order) now\\b|\\buse code\\b|\\bcoupon|\\bdiscount"
                     + "|\\bon your (?:next )?purchase of\\b|\\bon orders\\b|\\bcustomers who spent\\b");
+    /** An account or card with a masked or numeric identifier. */
+    private static final Pattern ACCOUNT = regex(
+            "\\b(?:a/c|acct|account|ac|card)(?: (?:no|number))?(?: ending(?: in| with)?)?"
+                    + " ?[:\\-]? ?(?:[x*]+[ \\-]?\\d+|\\d{3,})");
     /** Any of these rejects the sentence that holds the debit verb. */
     private static final Pattern NOT_A_SPEND = regex(
             "\\brefund|\\bwe(?:'ve| have)? received\\b|\\b(?:is|was|been) received\\b"
@@ -108,7 +115,10 @@ public final class SmsParser {
                     + "|with|by|thru|through|not|if|info|could|will|would|shall|did)\\b"
                     + "| (?:failed|failure|declined|reversed|unsuccessful|rejected|cancelled"
                     + "|canceled|insufficient)\\b"
+                    + "| credited back\\b| ?(?=\u20B9\\d)"
                     + "| and (?=credited|debited)| ?[,;(!?|]|(?<!\\b[a-z])\\.(?= |$)| - ");
+    /** Connector words left at the end of a name, as in "LIC premium of". */
+    private static final Pattern DANGLING = regex("(?: (?:of|for|with|by))+$");
     private static final Pattern NOT_A_MERCHANT = regex(
             "^(?:(?:your|you|block|report|dispute|know|check|avoid)\\b|\\d{1,2}[:/\\-]|\\d+$|\u20B9)");
     /** The "; NAME credited" form. */
@@ -130,6 +140,13 @@ public final class SmsParser {
         if (REJECT.matcher(judged).find()) {
             return Optional.empty();
         }
+        String usable = withoutPromotions(text);
+        if (!usable.equals(text)) {
+            // The merchant must not come from a sentence that was dropped.
+            text = usable;
+            merchant = findMerchant(text);
+            judged = merchant == null ? text : blank(text, merchant[0], merchant[1]);
+        }
         long amount = findDebitAmount(judged);
         if (amount <= 0) {
             return Optional.empty();
@@ -146,6 +163,31 @@ public final class SmsParser {
         text = NOT_YOU.matcher(text).replaceAll("");
         text = WARNING.matcher(text).replaceAll("");
         return CONDITION.matcher(text).replaceAll("");
+    }
+
+    /**
+     * Returns the text unchanged if no sentence is promotional. Otherwise returns only the
+     * sentences that are not promotional and that refer to an account or card.
+     */
+    private static String withoutPromotions(String text) {
+        Matcher end = SENTENCE_END.matcher(text);
+        StringBuilder kept = new StringBuilder();
+        boolean promoted = false;
+        int start = 0;
+        while (start < text.length()) {
+            int stop = end.find() ? end.end() : text.length();
+            String sentence = text.substring(start, stop).trim();
+            int[] merchant = findMerchant(sentence);
+            String judged = merchant == null
+                    ? sentence : blank(sentence, merchant[0], merchant[1]);
+            if (PROMOTION.matcher(judged).find()) {
+                promoted = true;
+            } else if (ACCOUNT.matcher(sentence).find()) {
+                kept.append(sentence).append(' ');
+            }
+            start = stop;
+        }
+        return promoted ? kept.toString().trim() : text;
     }
 
     /** Returns the amount of the first completed debit in paise, or 0 if there is none. */
@@ -253,6 +295,7 @@ public final class SmsParser {
                 Matcher stop = MERCHANT_END.matcher(rest);
                 int length = stop.find() ? stop.start() : rest.length();
                 String name = rest.substring(0, Math.min(length, MAX_MERCHANT)).trim();
+                name = DANGLING.matcher(name).replaceFirst("");
                 if (!name.isEmpty() && !NOT_A_MERCHANT.matcher(name).find()) {
                     return new int[] {from, from + name.length()};
                 }

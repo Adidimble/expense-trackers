@@ -74,7 +74,12 @@ public final class SmsParser {
     private static final Pattern PROMOTION = regex(
             "\u20B9\\d+(?:,\\d+)*(?:\\.\\d+)? off\\b|\\d ?% ?off\\b|\\bflat (?:\u20B9|rs\\b)"
                     + "|\\b(?:shop|buy|order) now\\b|\\buse code\\b|\\bcoupon|\\bdiscount"
-                    + "|\\bon your (?:next )?purchase of\\b|\\bon orders\\b|\\bcustomers who spent\\b");
+                    + "|\\bon your (?:next )?purchase of\\b|\\bon orders\\b|\\bcustomers who spent\\b"
+                    // Offers: "earn" but not "earned", and "Rs 2000 or more".
+                    + "|\\bearn\\b"
+                    + "|\u20B9\\d+(?:,\\d+)*(?:\\.\\d+)? or (?:more|above)\\b"
+                    + "|\\bcashback on\\b"
+                    + "|\\bget(?: [^ .!?;]+){0,3}? (?:cashback|points|rewards?|off|flat)\\b");
     /** An account or card with a masked or numeric identifier. */
     private static final Pattern ACCOUNT = regex(
             "\\b(?:a/c|acct|account|ac|card)(?: (?:no|number))?(?: ending(?: in| with)?)?"
@@ -87,13 +92,21 @@ public final class SmsParser {
 
     private static final Pattern VERB = regex(
             "\\b(?:debited|spent|sent|withdrawn|paid|deducted|charged|transferred"
-                    + "|debit of|purchase of|used(?= (?:for|at)\\b))\\b");
+                    + "|debit of|purchase of|used(?= (?:for|at)\\b)"
+                    + "|withdrawal of(?= ?\u20B9\\d)|txn(?: of)?(?= ?\u20B9\\d))\\b");
+    /** Verbs that are really nouns, so an offer can use them; they need an ACCOUNT. */
+    private static final Pattern NOUN_VERB = regex("^(?:purchase|withdrawal|txn)\\b");
+    /** A "Txn" or withdrawal that is money coming in, or has yet to be taken. */
+    private static final Pattern UNSETTLED = regex(
+            "\\b(?:credited|received|deposited)\\b"
+                    + "|\\b(?:will|shall) be (?:auto[ -]?)?(?:debited|deducted|charged|processed)\\b");
+    private static final Pattern ATM_WITHDRAWAL = regex("\\batm (?:cash )?withdrawal of\\b");
     /** Words before a verb that show the debit has not happened. */
     private static final Pattern NOT_COMPLETED = regex(
             "\\b(?:will|shall|would|can|could|may|might|must|should|to|not|when|once|being|get)"
                     + "(?: (?:be|get|have|been|being|also|now|automatically))*(?: auto)?[ -]?$"
                     + "|\\b(?:upcoming|scheduled|forthcoming|due for)"
-                    + "(?: (?:for|to|be|a|an|the|auto))*[ -]?$");
+                    + "(?: (?:for|to|be|a|an|the|auto|atm|cash))*[ -]?$");
     /** Money arriving in the reader's own account; an explicit "debited" overrides it. */
     private static final Pattern INCOMING = regex(
             "\\b(?:(?:transferred|paid|sent|deposited) (?:in)?to your (?:[a-z]+ ){0,3}?"
@@ -176,11 +189,12 @@ public final class SmsParser {
             merchant = findMerchant(text);
             judged = merchant == null ? text : blank(text, merchant[0], merchant[1]);
         }
-        long amount = findDebitAmount(judged);
+        long amount = findDebitAmount(judged, text);
         if (amount <= 0) {
             return Optional.empty();
         }
-        String name = merchant == null ? "" : text.substring(merchant[0], merchant[1]);
+        String name = merchant != null ? text.substring(merchant[0], merchant[1])
+                : ATM_WITHDRAWAL.matcher(text).find() ? "ATM" : "";
         return Optional.of(new ParsedDebit(amount, name, sentAtMillis));
     }
 
@@ -243,13 +257,17 @@ public final class SmsParser {
         return promoted ? kept.toString().trim() : text;
     }
 
-    /** Returns the amount of the first completed debit in paise, or 0 if there is none. */
-    private static long findDebitAmount(String text) {
+    /**
+     * Returns the amount of the first completed debit in paise, or 0 if there is none.
+     * The original is the same text with the merchant left in.
+     */
+    private static long findDebitAmount(String text, String original) {
         Matcher end = SENTENCE_END.matcher(text);
         int start = 0;
         while (start < text.length()) {
             int stop = end.find() ? end.end() : text.length();
-            long amount = debitInSentence(text.substring(start, stop).trim());
+            long amount = debitInSentence(
+                    text.substring(start, stop).trim(), original.substring(start, stop).trim());
             if (amount > 0) {
                 return amount;
             }
@@ -258,7 +276,7 @@ public final class SmsParser {
         return 0;
     }
 
-    private static long debitInSentence(String sentence) {
+    private static long debitInSentence(String sentence, String original) {
         if (NOT_A_SPEND.matcher(sentence).find()) {
             return 0;
         }
@@ -290,6 +308,15 @@ public final class SmsParser {
         while (verb.find()) {
             String before = sentence.substring(Math.max(0, verb.start() - 40), verb.start());
             if (NOT_COMPLETED.matcher(before).find()) {
+                continue;
+            }
+            if (NOUN_VERB.matcher(verb.group()).find() && !ACCOUNT.matcher(original).find()) {
+                continue;
+            }
+            // "purchase of" keeps its earlier rules; the newer noun forms are stricter.
+            if (NOUN_VERB.matcher(verb.group()).find()
+                    && !verb.group().regionMatches(true, 0, "purchase", 0, 8)
+                    && UNSETTLED.matcher(sentence).find()) {
                 continue;
             }
             // "Rs 5 credited ... sent by" is money coming in; an explicit "debited" is not.
@@ -348,7 +375,7 @@ public final class SmsParser {
             int[] merchant = searchMerchant(sentence);
             String judged = merchant == null
                     ? sentence : blank(sentence, merchant[0], merchant[1]);
-            if (!debitSeen && debitInSentence(judged.trim()) > 0) {
+            if (!debitSeen && debitInSentence(judged.trim(), sentence.trim()) > 0) {
                 if (merchant != null) {
                     return new int[] {start + merchant[0], start + merchant[1]};
                 }

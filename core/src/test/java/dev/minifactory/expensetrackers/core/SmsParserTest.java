@@ -110,6 +110,18 @@ public class SmsParserTest {
     }
 
     @Test
+    public void paidBySomeoneElseIntoAnAccount() {
+        ignored("INR 1,200.00 paid by SWIGGY has been credited to A/c XX1234",
+                "Rs 500 sent by RAHUL KUMAR credited to A/c XX1234 on 20-12-26",
+                "Rs 500 transferred by ANITA and credited in account XX1234");
+        debit("Rs 500 paid by UPI from A/c XX1234 and credited to a/c XX9876", 50000,
+                "a/c XX9876");
+        debit("Rs 500 transferred by IMPS and credited to a/c XX9876", 50000, "a/c XX9876");
+        debit("Rs 500 paid by you has been credited to a/c XX9876", 50000, "a/c XX9876");
+        debit("Rs 500 transferred by NET BANKING from A/c XX1234", 50000, "");
+    }
+
+    @Test
     public void bareAmounts() {
         String body = "Dear UPI user A/C X1234 debited by 250.0 on date 12Jan26 trf to RAMESH "
                 + "Refno 601234567890. If not u? call 1800111109. -SBI";

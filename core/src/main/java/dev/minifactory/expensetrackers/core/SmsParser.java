@@ -101,7 +101,13 @@ public final class SmsParser {
                     + "|(?:in|into) your (?:[a-z]+ ){0,3}?(?:a/c|ac|acct|account))\\b"
                     // Also "credited to your A/c"; the number may be joined on ("A/cXX1234").
                     + "|\\bcredited (?:to|in|into) (?:your|ur) (?:[a-z]+ ){0,3}?"
-                    + "(?:a/c|acct|account|ac|card|wallet)(?![a-wyz])");
+                    + "(?:a/c|acct|account|ac|card|wallet)(?![a-wyz])"
+                    // "paid by NAME ... credited to A/c": someone else paid. The account may be
+                    // blanked as the merchant by now, so it is not required. A payment method
+                    // after "by", or an account it came from, means the reader paid.
+                    + "|\\b(?:sent|paid|transferred|deposited) by "
+                    + "(?!(?:you|your|ur|upi|imps|neft|rtgs|card|debit|credit|cash|cheque|net ?banking)\\b)"
+                    + "(?:(?! from )[^.;]){1,60}? credited (?:to|in|into)\\b");
     /** An amount with no currency marker, trusted only straight after "debited by/for/with". */
     private static final Pattern BARE_AMOUNT = regex(
             "\\bdebited (?:by|for|with) (\\d+(?:,\\d+)*(?:\\.\\d+)?)"

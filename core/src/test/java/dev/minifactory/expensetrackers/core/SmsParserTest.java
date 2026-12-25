@@ -229,6 +229,22 @@ public class SmsParserTest {
         ignored("Rs 12,50 debited from A/c XX1234");
     }
 
+    // The rupee amount sits beside the verb, so only the foreign-currency rule can reject these.
+    @Test
+    public void foreignCurrencyAloneRejects() {
+        ignored("USD 20.00 (Rs 1,700.00) spent on card x4321 at AMAZON",
+                "$20.00 (Rs 1,700.00) spent on card x4321 at AMAZON");
+        debit("Rs 1,700.00 spent on card x4321 at AMAZON", 170000, "AMAZON");
+    }
+
+    // The only rupee amount is a balance, labelled before it in one case and after it in the other.
+    @Test
+    public void balanceAloneIsNeverTheAmount() {
+        ignored("A/c XX1234 debited, Avl Bal Rs 10,500.00",
+                "A/c XX1234 debited, Rs 10,500.00 is the available balance");
+        debit("A/c XX1234 debited by Rs 500.00, Avl Bal Rs 10,500.00", 50000, "");
+    }
+
     @Test
     public void nullAndOversizedInput() {
         assertFalse(SmsParser.parse(null, "Rs 10 debited", 0).isPresent());

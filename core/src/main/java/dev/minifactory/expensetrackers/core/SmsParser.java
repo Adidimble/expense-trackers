@@ -357,7 +357,8 @@ public final class SmsParser {
         for (int i = before.length - 1; i >= 0; i--) {
             String word = before[i].endsWith(".")
                     ? before[i].substring(0, before[i].length() - 1) : before[i];
-            if (BALANCE_LABELS.contains(word)) {
+            // Only the last part of a dotted label matters, as in "Avl.Bal".
+            if (BALANCE_LABELS.contains(word.substring(word.lastIndexOf('.') + 1))) {
                 return true;
             }
             // Account numbers and dates may sit between a label and its amount.

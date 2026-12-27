@@ -30,6 +30,9 @@ public final class SmsParser {
     // Advice appended to genuine alerts, removed before the message is judged.
     private static final Pattern NOT_YOU = regex(
             "\\b(?:not you\\b|if not\\b|if (?:this |it )?(?:was|is) not\\b"
+                    // "Not approved by you? Call ...", without the "if".
+                    + "|not (?:approved|authori[sz]ed|done|made) by (?:you|u)"
+                    + "(?= ?\\?|,? (?:please )?(?:call|report|block|sms|contact)\\b)"
                     + "|if you (?:have )?(?:did|do|not|didn't)\\b).*");
     private static final Pattern WARNING = regex(
             "\\b(?:(?:never|do not|don't|dont) (?:share|disclose|reveal)"
@@ -43,7 +46,7 @@ public final class SmsParser {
                     + "(?:(?!(?:,| -|- |[\u2013\u2014])[^.!?;,]*?(?:\u20B9\\d|\\b(?:debit|debited"
                     + "|spent|sent|withdrawn|paid|deducted|charged|transferred|purchase)\\b))"
                     + "[^.!?;])*");
-    private static final Pattern SECRET = regex("\\b(?:otp|pin|cvv|password|passcode"
+    private static final Pattern SECRET = regex("\\b(?:otp|pin|cvv|password|passcode|passkey"
             + "|(?:secure|security|authentication|authori[sz]ation|one[ -]time) code)s?\\b");
     private static final Pattern CLAUSE_END = regex("[.!?;,](?= |$)| -|- |[\u2013\u2014]");
     /** A 4 to 8 digit number that is not an amount or part of a date or longer token. */
@@ -56,18 +59,29 @@ public final class SmsParser {
     private static final String FOREIGN_CODES =
             "(?:usd|eur|gbp|aed|sgd|aud|cad|jpy|chf|cny|hkd|thb|sar|qar|omr|kwd|bhd|nzd|zar"
                     + "|myr|lkr|npr)";
+    /** "code is 123456": the number shows it is a code, unless it identifies a place. */
+    private static final String NUMBERED_CODE =
+            "(?<!\\b(?:merchant|mcc|branch|ref|reference|pin|postal|area|error"
+                    // Card alerts may quote the bank's own "Auth code".
+                    + "|auth|approval|store|terminal|biller|bank) )"
+                    + "\\bcode(?: is\\b)?(?: ?[:=\\-])? ?\\d{4,8}(?![\\w/]|[.,\\-]\\d)";
     private static final String OTP_WORDING =
-            "\\botp\\b|\\bone[ -]time[ -]?(?:password|passcode|pin)\\b|\\bverification code\\b"
+            NUMBERED_CODE + "|\\bpasskey\\b|\\botp\\b"
+                    + "|\\bone[ -]time[ -]?(?:password|passcode|pin)\\b|\\bverification code\\b"
                     // Other names for such a code; a bare "code" is left to promotions.
                     + "|\\b(?:secure|security|authentication|authori[sz]ation|one[ -]time) code\\b"
                     // "123456 is your transaction code": the number is not an amount.
-                    + "|(?<![\\w\u20B9.,/\\-])\\d{4,8} is (?:your|the)(?: [^ .!?;,]+){0,3}?"
+                    + "|(?<![\\w\u20B9.,/\\-])\\d{4,8} is (?:your|the|ur)(?: [^ .!?;,]+){0,3}?"
                     + " (?:code|pin|passcode|password)\\b";
     /** A one-time code given with its number, in either order; a mention alone is not enough. */
     private static final Pattern STATED_CODE = regex(
-            "(?:" + OTP_WORDING + ")(?: is\\b)?(?: ?[:\\-])? ?"
+            NUMBERED_CODE
+                    // Words may come between only as "OTP for ... is".
+                    + "|(?:" + OTP_WORDING + ")(?:(?: for(?: [^ .!?;,]+){1,5}?)? is\\b)?"
+                    + "(?: ?[:=\\-])? ?"
                     + "(?<![\\w\u20B9.,/])\\d{4,8}(?![\\w/]|[.,\\-]\\d)"
-                    + "|(?<![\\w\u20B9.,/\\-])\\d{4,8} is (?:(?:your|the) )?(?:" + OTP_WORDING + ")");
+                    + "|(?<![\\w\u20B9.,/\\-])\\d{4,8} (?:is|as) (?:(?:your|the|ur) )?"
+                    + "(?:" + OTP_WORDING + ")");
     /** Checked with the merchant left in: "at SHOP needs this OTP" must not hide it. */
     private static final Pattern OTP = regex(OTP_WORDING);
     /** Any of these rejects the whole message. */
@@ -76,9 +90,12 @@ public final class SmsParser {
                     + "|\\b(?:failed|failure|declined|unsuccessful|reversed|reversal|rejected"
                     + "|cancelled|canceled|insufficient)\\b"
                     + "|\\bdenied\\b"
-                    + "|\\bnot (?:been )?(?:processed|completed|successful|approved)\\b"
-                    + "|\\b(?:could not|couldn't|can not|cannot|can't) be "
-                    + "(?:processed|completed|successful)\\b"
+                    // A negation, up to two helper words or adverbs, then the outcome.
+                    + "|(?:\\bnot|\\bcannot|\\bunable to|n['\u2019]t)"
+                    + "(?: (?:be|been|get|yet|[a-z]+ly)){0,2}"
+                    + " (?:process(?:ed)?|completed?|successful|succeed|go(?:ne)? through"
+                    + "|approved)\\b"
+                    + "|\\b(?:bounced|dishonou?red)\\b(?! (?:cheque|charges?)\\b)"
                     + "|\\bhas requested\\b|\\bis requesting\\b|\\bcollect request\\b"
                     + "|\\b" + FOREIGN_CODES + " ?\\.?\\d|\\d ?" + FOREIGN_CODES + "\\b"
                     + "|[$\u20AC\u00A3\u00A5] ?\\d"
@@ -88,7 +105,20 @@ public final class SmsParser {
                     + "(?:a/c|acct|account|ac|card|wallet)(?![a-wyz])"
                     + "|\\breturned to source\\b"
                     // Someone asking for money; the bare word "request" is not enough.
-                    + "|\\bsent (?:you )?(?:an? )?(?:(?:payment|collect|money|upi) )*request\\b");
+                    + "|\\b(?:sent|raised|made|initiated|created) (?:you )?(?:an? )?(?:new )?"
+                    + "(?:(?:payment|collect|money|upi) )*request\\b"
+                    + "|\\bnew (?:(?:payment|collect|money|upi) )+request\\b"
+                    + "|\\brequest (?:for|of) \u20B9[\\d,.]+ (?:has been|was|is) "
+                    + "(?:raised|sent|made|initiated|created)\\b"
+                    // The bill was just issued; the next sentence may quote its charges.
+                    + "|\\b(?:we have|we've) (?:sent|generated|raised) (?:you )?(?:the|your) "
+                    + "(?:e-?bill|bill|statement|invoice)\\b");
+    /** A bill or instalment notice, where "charged" or "debited" is not yet a payment. */
+    private static final Pattern BILL_NOTICE = regex(
+            "\\b(?:e-?bill|bill|statement|invoice|emi)\\b(?: [^ ;]+){0,8}?"
+                    + " (?:is|has been) (?:now )?(?:generated|raised|due)\\b"
+                    + "|\\b(?:bill|statement|invoice) (?:generated|raised)\\b");
+    private static final Pattern CHARGE_VERB = regex("^(?:debit|charged|deducted)");
     /** Promotional phrases; see withoutPromotions. */
     private static final Pattern PROMOTION = regex(
             "\u20B9\\d+(?:,\\d+)*(?:\\.\\d+)? off\\b|\\d ?% ?off\\b|\\bflat (?:\u20B9|rs\\b)"
@@ -98,7 +128,11 @@ public final class SmsParser {
                     + "|\\bearn\\b"
                     + "|\u20B9\\d+(?:,\\d+)*(?:\\.\\d+)? or (?:more|above)\\b"
                     + "|\\bcashback on\\b"
-                    + "|\\bget(?: [^ .!?;]+){0,3}? (?:cashback|points|rewards?|off|flat)\\b");
+                    + "|\\bget(?: [^ .!?;]+){0,3}? (?:cashback|points|rewards?|off|flat)\\b"
+                    + "|\\bwin\\b|\\boffers?\\b|\\bis yours\\b|\\bwaived\\b|\\bt&cs?\\b"
+                    + "|\\bclick (?:to|here)\\b|\\bmin(?:imum|\\.)? spend\\b"
+                    + "|\\bup ?to (?:\u20B9|\\d+ ?%)"
+                    + "|\\b(?:every|each) \u20B9\\d");
     /** An account or card with a masked or numeric identifier. */
     private static final Pattern ACCOUNT = regex(
             "\\b(?:a/c|acct|account|ac|card)(?: (?:no|number))?(?: ending(?: in| with)?)?"
@@ -108,8 +142,13 @@ public final class SmsParser {
             "(?:(?:[a-z]+ly|already|now|just|since) ){0,2}";
     /** Any of these rejects the sentence that holds the debit verb. */
     private static final Pattern NOT_A_SPEND = regex(
-            "\\brefund|\\bwe(?:'ve| have)? " + RECEIPT_ADVERBS + "received\\b"
-                    + "|\\b(?:is|was|been) " + RECEIPT_ADVERBS + "received\\b"
+            "\\brefund"
+                    + "|\\b(?:we(?:['\u2019]ve)?|is|was|were|been|being|has|have|payment) "
+                    + RECEIPT_ADVERBS + "received\\b"
+                    + "|\\breceived (?:your|the|ur) (?:[a-z]+ )?payment\\b"
+                    + "|\\bthank(?:s| you) for (?:your|the|ur) (?:[a-z]+ )?payment\\b"
+                    + "|\\breceipt of (?:your |the )?(?:payment\\b|\u20B9)"
+                    + "|\\backnowledges? (?:the )?receipt\\b"
                     + "|\\b(?:sent|paid|transferred) (?:to )?you\\b|\\bto you\\b"
                     + "|\\bapply now\\b|\\bpre-?approved\\b");
 
@@ -154,7 +193,7 @@ public final class SmsParser {
                     + "(?:(?:available|left|remaining|is) )?)in)"
                     + " your (?:[a-z]+ ){0,3}?(?:a/c|ac|acct|account))\\b"
                     // Also "credited to your A/c"; the number may be joined on ("A/cXX1234").
-                    + "|\\bcredited (?:to|in|into) (?:your|ur) (?:[a-z]+ ){0,3}?"
+                    + "|\\b(?:credited|added) (?:to|in|into) (?:your|ur) (?:[a-z]+ ){0,3}?"
                     + "(?:a/c|acct|account|ac|card|wallet)(?![a-wyz])"
                     // "paid by NAME ... credited to A/c": someone else paid. The account may be
                     // blanked as the merchant by now, so it is not required. A payment method
@@ -200,7 +239,8 @@ public final class SmsParser {
                     // "was not approved" and "has not been approved" already end at "was" or "has".
                     + "|canceled|insufficient|denied)\\b"
                     // Kept whole, so that REJECT still sees them.
-                    + "| (?:couldn't|cannot|can not|can't) be (?:processed|completed|successful)\\b"
+                    + "| (?:couldn['\u2019]t|cannot|can not|can['\u2019]t|didn['\u2019]t"
+                    + "|wasn['\u2019]t|hasn['\u2019]t|unable to|bounced)(?= |$)"
                     + "| credited back\\b| ?(?=\u20B9\\d)"
                     + "| returned (?:back )?(?:to|into|in) (?:your|ur|source)\\b"
                     + "| and (?=credited|debited)| ?[,;(!?|]|(?<!\\b[a-z])\\.(?= |$)| - ");
@@ -208,6 +248,10 @@ public final class SmsParser {
     private static final Pattern DANGLING = regex("(?: (?:of|for|with|by))+$");
     private static final Pattern NOT_A_MERCHANT = regex(
             "^(?:(?:your|ur|you|block|report|dispute|know|check|avoid)\\b|source$"
+                    // "unable to process": a verb, not a payee.
+                    + "|process$"
+                    // "up to 15% back": a rate, not a payee.
+                    + "|\\d+ ?%(?: (?:back|off|on)\\b|$)"
                     + "|\\d{1,2}[:/\\-]|\\d+$|\u20B9)");
     /** The "; NAME credited" form. */
     private static final Pattern PAYEE_CREDITED = regex(
@@ -365,6 +409,10 @@ public final class SmsParser {
         while (verb.find()) {
             String before = sentence.substring(Math.max(0, verb.start() - 40), verb.start());
             if (NOT_COMPLETED.matcher(before).find()) {
+                continue;
+            }
+            if (CHARGE_VERB.matcher(verb.group()).find()
+                    && BILL_NOTICE.matcher(sentence).find()) {
                 continue;
             }
             if (NOUN_VERB.matcher(verb.group()).find() && !ACCOUNT.matcher(original).find()) {

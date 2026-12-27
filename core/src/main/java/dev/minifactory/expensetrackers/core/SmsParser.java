@@ -103,9 +103,13 @@ public final class SmsParser {
     private static final Pattern ACCOUNT = regex(
             "\\b(?:a/c|acct|account|ac|card)(?: (?:no|number))?(?: ending(?: in| with)?)?"
                     + " ?[:\\-]? ?(?:[x*]+[ \\-]?\\d+|\\d{3,})");
+    /** Up to two adverbs, as in "has been successfully received". */
+    private static final String RECEIPT_ADVERBS =
+            "(?:(?:[a-z]+ly|already|now|just|since) ){0,2}";
     /** Any of these rejects the sentence that holds the debit verb. */
     private static final Pattern NOT_A_SPEND = regex(
-            "\\brefund|\\bwe(?:'ve| have)? received\\b|\\b(?:is|was|been) received\\b"
+            "\\brefund|\\bwe(?:'ve| have)? " + RECEIPT_ADVERBS + "received\\b"
+                    + "|\\b(?:is|was|been) " + RECEIPT_ADVERBS + "received\\b"
                     + "|\\b(?:sent|paid|transferred) (?:to )?you\\b|\\bto you\\b"
                     + "|\\bapply now\\b|\\bpre-?approved\\b");
 

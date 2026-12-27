@@ -43,7 +43,8 @@ public final class SmsParser {
                     + "(?:(?!(?:,| -|- |[\u2013\u2014])[^.!?;,]*?(?:\u20B9\\d|\\b(?:debit|debited"
                     + "|spent|sent|withdrawn|paid|deducted|charged|transferred|purchase)\\b))"
                     + "[^.!?;])*");
-    private static final Pattern SECRET = regex("\\b(?:otp|pin|cvv|password|passcode)s?\\b");
+    private static final Pattern SECRET = regex("\\b(?:otp|pin|cvv|password|passcode"
+            + "|(?:secure|security|authentication|authori[sz]ation|one[ -]time) code)s?\\b");
     private static final Pattern CLAUSE_END = regex("[.!?;,](?= |$)| -|- |[\u2013\u2014]");
     /** A 4 to 8 digit number that is not an amount or part of a date or longer token. */
     private static final Pattern CODE = regex(
@@ -56,7 +57,12 @@ public final class SmsParser {
             "(?:usd|eur|gbp|aed|sgd|aud|cad|jpy|chf|cny|hkd|thb|sar|qar|omr|kwd|bhd|nzd|zar"
                     + "|myr|lkr|npr)";
     private static final String OTP_WORDING =
-            "\\botp\\b|\\bone[ -]time[ -]?(?:password|passcode|pin)\\b|\\bverification code\\b";
+            "\\botp\\b|\\bone[ -]time[ -]?(?:password|passcode|pin)\\b|\\bverification code\\b"
+                    // Other names for such a code; a bare "code" is left to promotions.
+                    + "|\\b(?:secure|security|authentication|authori[sz]ation|one[ -]time) code\\b"
+                    // "123456 is your transaction code": the number is not an amount.
+                    + "|(?<![\\w\u20B9.,/\\-])\\d{4,8} is (?:your|the)(?: [^ .!?;,]+){0,3}?"
+                    + " (?:code|pin|passcode|password)\\b";
     /** Checked with the merchant left in: "at SHOP needs this OTP" must not hide it. */
     private static final Pattern OTP = regex(OTP_WORDING);
     /** Any of these rejects the whole message. */
@@ -64,7 +70,8 @@ public final class SmsParser {
             OTP_WORDING
                     + "|\\b(?:failed|failure|declined|unsuccessful|reversed|reversal|rejected"
                     + "|cancelled|canceled|insufficient)\\b"
-                    + "|\\bnot (?:been )?(?:processed|completed|successful)\\b"
+                    + "|\\bdenied\\b"
+                    + "|\\bnot (?:been )?(?:processed|completed|successful|approved)\\b"
                     + "|\\b(?:could not|couldn't|can not|cannot|can't) be "
                     + "(?:processed|completed|successful)\\b"
                     + "|\\bhas requested\\b|\\bis requesting\\b|\\bcollect request\\b"
@@ -163,7 +170,8 @@ public final class SmsParser {
             " (?:on|via|ref|refno|upi|avl|avbl|available|bal|is|was|has|from|using|dated|for"
                     + "|with|by|thru|through|not|if|info|could|will|would|shall|did)\\b"
                     + "| (?:failed|failure|declined|reversed|unsuccessful|rejected|cancelled"
-                    + "|canceled|insufficient)\\b"
+                    // "was not approved" and "has not been approved" already end at "was" or "has".
+                    + "|canceled|insufficient|denied)\\b"
                     // Kept whole, so that REJECT still sees them.
                     + "| (?:couldn't|cannot|can not|can't) be (?:processed|completed|successful)\\b"
                     + "| credited back\\b| ?(?=\u20B9\\d)"

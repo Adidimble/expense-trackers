@@ -63,6 +63,11 @@ public final class SmsParser {
                     // "123456 is your transaction code": the number is not an amount.
                     + "|(?<![\\w\u20B9.,/\\-])\\d{4,8} is (?:your|the)(?: [^ .!?;,]+){0,3}?"
                     + " (?:code|pin|passcode|password)\\b";
+    /** A one-time code given with its number, in either order; a mention alone is not enough. */
+    private static final Pattern STATED_CODE = regex(
+            "(?:" + OTP_WORDING + ")(?: is\\b)?(?: ?[:\\-])? ?"
+                    + "(?<![\\w\u20B9.,/])\\d{4,8}(?![\\w/]|[.,\\-]\\d)"
+                    + "|(?<![\\w\u20B9.,/\\-])\\d{4,8} is (?:(?:your|the) )?(?:" + OTP_WORDING + ")");
     /** Checked with the merchant left in: "at SHOP needs this OTP" must not hide it. */
     private static final Pattern OTP = regex(OTP_WORDING);
     /** Any of these rejects the whole message. */
@@ -193,6 +198,9 @@ public final class SmsParser {
             return Optional.empty();
         }
         String text = normalise(body);
+        if (text == null) {
+            return Optional.empty();
+        }
         int[] merchant = findMerchant(text);
         // Judge the message with the merchant blanked, so that its name cannot exclude it.
         String judged = merchant == null ? text : blank(text, merchant[0], merchant[1]);
@@ -215,11 +223,19 @@ public final class SmsParser {
         return Optional.of(new ParsedDebit(amount, name, sentAtMillis));
     }
 
+    /** Returns null if the advice to be cut off states a one-time code. */
     private static String normalise(String body) {
         String text = SPACES.matcher(body).replaceAll(" ").trim();
         text = RUPEE.matcher(text).replaceAll("\u20B9");
         text = ABBREVIATION.matcher(text).replaceAll("$1");
         text = DR_MARKER.matcher(text).replaceAll("$1 debited ");
+        // Checked before the cut, after which no later step can see the code.
+        Matcher notYou = NOT_YOU.matcher(text);
+        while (notYou.find()) {
+            if (STATED_CODE.matcher(notYou.group()).find()) {
+                return null;
+            }
+        }
         text = NOT_YOU.matcher(text).replaceAll("");
         // Before WARNING, which would also take a debit joined on by a comma.
         text = withoutAdvice(text);

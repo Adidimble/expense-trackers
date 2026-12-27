@@ -65,6 +65,8 @@ public final class SmsParser {
                     + "|\\b(?:failed|failure|declined|unsuccessful|reversed|reversal|rejected"
                     + "|cancelled|canceled|insufficient)\\b"
                     + "|\\bnot (?:been )?(?:processed|completed|successful)\\b"
+                    + "|\\b(?:could not|couldn't|can not|cannot|can't) be "
+                    + "(?:processed|completed|successful)\\b"
                     + "|\\bhas requested\\b|\\bis requesting\\b|\\bcollect request\\b"
                     + "|\\b" + FOREIGN_CODES + " ?\\.?\\d|\\d ?" + FOREIGN_CODES + "\\b"
                     + "|[$\u20AC\u00A3\u00A5] ?\\d"
@@ -111,7 +113,12 @@ public final class SmsParser {
     private static final Pattern INCOMING = regex(
             "\\b(?:(?:transferred|paid|sent|deposited) (?:in)?to your (?:[a-z]+ ){0,3}?"
                     + "(?:a/c|ac|acct|account|card|wallet)"
-                    + "|(?:in|into) your (?:[a-z]+ ){0,3}?(?:a/c|ac|acct|account))\\b"
+                    // "balance in your account" states a balance; nothing arrived.
+                    + "|(?:into|(?<!\\bbal(?:ance)?(?:\\. ?| )"
+                    // Up to three words; Java cannot size a counted group in a lookbehind.
+                    + "(?:(?:available|left|remaining|is) )?(?:(?:available|left|remaining|is) )?"
+                    + "(?:(?:available|left|remaining|is) )?)in)"
+                    + " your (?:[a-z]+ ){0,3}?(?:a/c|ac|acct|account))\\b"
                     // Also "credited to your A/c"; the number may be joined on ("A/cXX1234").
                     + "|\\bcredited (?:to|in|into) (?:your|ur) (?:[a-z]+ ){0,3}?"
                     + "(?:a/c|acct|account|ac|card|wallet)(?![a-wyz])"
@@ -157,6 +164,8 @@ public final class SmsParser {
                     + "|with|by|thru|through|not|if|info|could|will|would|shall|did)\\b"
                     + "| (?:failed|failure|declined|reversed|unsuccessful|rejected|cancelled"
                     + "|canceled|insufficient)\\b"
+                    // Kept whole, so that REJECT still sees them.
+                    + "| (?:couldn't|cannot|can not|can't) be (?:processed|completed|successful)\\b"
                     + "| credited back\\b| ?(?=\u20B9\\d)"
                     + "| and (?=credited|debited)| ?[,;(!?|]|(?<!\\b[a-z])\\.(?= |$)| - ");
     /** Connector words left at the end of a name, as in "LIC premium of". */
@@ -402,7 +411,7 @@ public final class SmsParser {
             while (m.find()) {
                 int from = m.end();
                 // Look past the cap, so that a word straddling it still ends the name.
-                String rest = text.substring(from, Math.min(text.length(), from + MAX_MERCHANT + 20));
+                String rest = text.substring(from, Math.min(text.length(), from + MAX_MERCHANT + 30));
                 Matcher stop = MERCHANT_END.matcher(rest);
                 int length = stop.find() ? stop.start() : rest.length();
                 String name = rest.substring(0, Math.min(length, MAX_MERCHANT)).trim();

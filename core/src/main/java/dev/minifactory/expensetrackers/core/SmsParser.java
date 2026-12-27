@@ -83,7 +83,12 @@ public final class SmsParser {
                     + "|\\b" + FOREIGN_CODES + " ?\\.?\\d|\\d ?" + FOREIGN_CODES + "\\b"
                     + "|[$\u20AC\u00A3\u00A5] ?\\d"
                     // The money came back, whatever was debited.
-                    + "|\\bcredited back\\b");
+                    + "|\\bcredited back\\b"
+                    + "|\\breturned (?:back )?(?:to|into|in) (?:your|ur) (?:[a-z]+ ){0,3}?"
+                    + "(?:a/c|acct|account|ac|card|wallet)(?![a-wyz])"
+                    + "|\\breturned to source\\b"
+                    // Someone asking for money; the bare word "request" is not enough.
+                    + "|\\bsent (?:you )?(?:an? )?(?:(?:payment|collect|money|upi) )*request\\b");
     /** Promotional phrases; see withoutPromotions. */
     private static final Pattern PROMOTION = regex(
             "\u20B9\\d+(?:,\\d+)*(?:\\.\\d+)? off\\b|\\d ?% ?off\\b|\\bflat (?:\u20B9|rs\\b)"
@@ -103,6 +108,19 @@ public final class SmsParser {
             "\\brefund|\\bwe(?:'ve| have)? received\\b|\\b(?:is|was|been) received\\b"
                     + "|\\b(?:sent|paid|transferred) (?:to )?you\\b|\\bto you\\b"
                     + "|\\bapply now\\b|\\bpre-?approved\\b");
+
+    /** After "sent": to the reader's email or phone, so it was a message, not money. */
+    private static final Pattern SENT_TO_INBOX = regex(
+            "^ (?:to|on|at) (?:your|ur) (?:[^ ]+ ){0,2}?"
+                    + "(?:email|e-mail|mail|mobile|phone|inbox|address|whatsapp)\\b");
+    /** Before "sent": a bill or statement is what was sent. */
+    private static final Pattern BILL_WAS = regex(
+            "(?<!\\b(?:for|towards) (?:(?:your|the|ur) )?)"
+                    + "\\b(?:e-?bill|bill|statement|invoice)\\b(?! payment\\b)"
+                    + "(?: [^ ;]+){0,8}? (?:is|was|has been) $");
+    /** Money that was sent out and came back. */
+    private static final Pattern RETURNED = regex(
+            "\\b(?:is|was|has been|have been) returned\\b");
 
     private static final Pattern VERB = regex(
             "\\b(?:debited|spent|sent|withdrawn|paid|deducted|charged|transferred"
@@ -180,11 +198,13 @@ public final class SmsParser {
                     // Kept whole, so that REJECT still sees them.
                     + "| (?:couldn't|cannot|can not|can't) be (?:processed|completed|successful)\\b"
                     + "| credited back\\b| ?(?=\u20B9\\d)"
+                    + "| returned (?:back )?(?:to|into|in) (?:your|ur|source)\\b"
                     + "| and (?=credited|debited)| ?[,;(!?|]|(?<!\\b[a-z])\\.(?= |$)| - ");
     /** Connector words left at the end of a name, as in "LIC premium of". */
     private static final Pattern DANGLING = regex("(?: (?:of|for|with|by))+$");
     private static final Pattern NOT_A_MERCHANT = regex(
-            "^(?:(?:your|ur|you|block|report|dispute|know|check|avoid)\\b|\\d{1,2}[:/\\-]|\\d+$|\u20B9)");
+            "^(?:(?:your|ur|you|block|report|dispute|know|check|avoid)\\b|source$"
+                    + "|\\d{1,2}[:/\\-]|\\d+$|\u20B9)");
     /** The "; NAME credited" form. */
     private static final Pattern PAYEE_CREDITED = regex(
             "; ?([a-z0-9][a-z0-9 .&'\\-]{0,58}?) credited\\b");
@@ -350,6 +370,14 @@ public final class SmsParser {
             if (NOUN_VERB.matcher(verb.group()).find()
                     && !verb.group().regionMatches(true, 0, "purchase", 0, 8)
                     && UNSETTLED.matcher(sentence).find()) {
+                continue;
+            }
+            if (verb.group().equalsIgnoreCase("sent")
+                    && (SENT_TO_INBOX.matcher(sentence.substring(verb.end())).find()
+                            || BILL_WAS.matcher(sentence.substring(0, verb.start())).find())) {
+                continue;
+            }
+            if (!verb.group().equalsIgnoreCase("debited") && RETURNED.matcher(sentence).find()) {
                 continue;
             }
             // "Rs 5 credited ... sent by" is money coming in; an explicit "debited" is not.

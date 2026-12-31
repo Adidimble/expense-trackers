@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Expense Trackers</string>
+    <string name="sms_permission_denied">SMS detection is off. You can still add expenses manually.</string>
+    <string name="hint_amount">Amount</string>
+    <string name="hint_merchant">Merchant or note</string>
+    <string name="pick_date">Date: today</string>
+    <string name="save">Save</string>
+    <string name="delete">Delete</string>
+    <string name="scan_sms">Scan SMS</string>
+    <string name="source_sms">SMS</string>
+    <string name="edit_title">Edit expense</string>
+    <string name="month_total">This month: %1$s</string>
+    <string name="total_too_large">too large to show</string>
+    <string name="invalid_amount">Enter an amount above zero, with up to two decimals</string>
+    <string name="no_merchant">(no merchant)</string>
+    <string name="confirm_delete">Delete this expense?</string>
+    <string name="scan_failed">Could not scan SMS. Please try again.</string>
+    <plurals name="sms_added">
+        <item quantity="one">Added %d expense from SMS</item>
+        <item quantity="other">Added %d expenses from SMS</item>
+    </plurals>
+    <!-- Same order as the Category enum. -->
+    <string-array name="category_labels">
+        <item>Food</item>
+        <item>Groceries</item>
+        <item>Transport</item>
+        <item>Shopping</item>
+        <item>Bills</item>
+        <item>Health</item>
+        <item>Entertainment</item>
+        <item>Other</item>
+    </string-array>
+</resources>

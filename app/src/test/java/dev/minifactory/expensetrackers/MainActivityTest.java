@@ -1,8 +1,10 @@
 package dev.minifactory.expensetrackers;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
@@ -16,6 +18,8 @@ import android.content.ContentValues;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
+import android.content.res.TypedArray;
+import android.content.res.XmlResourceParser;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
@@ -33,12 +37,22 @@ import dev.minifactory.expensetrackers.core.Category;
 import dev.minifactory.expensetrackers.core.Expense;
 import dev.minifactory.expensetrackers.core.Source;
 
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 import org.junit.After;
@@ -52,6 +66,7 @@ import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowDialog;
 import org.robolectric.shadows.ShadowLooper;
+import org.xmlpull.v1.XmlPullParser;
 
 /** The main screen's input, rows, date reset, scan button and landscape layout, and backup. */
 @RunWith(RobolectricTestRunner.class)
@@ -177,6 +192,73 @@ public class MainActivityTest {
                 Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS);
     }
 
+    // ---- an SMS arriving while the list is open ----
+
+    /** "Rs.310.00 debited from A/c XX1234 ... to VPA uber.rides. ..." from VM-HDFCBK. */
+    private static final String UBER_PDU = "000410D0d6660b49340e854b00006221138161440055d2b96b1683b96"
+            + "03010b92c4ed3cb649059fe6e8382af31088b8dc96634d0db0d9ac55a31594b6603d1df202b3408aa8bcb7"
+            + "2973c4d2ecf5da02a34099296cd201b2c269bd16ab65b2e9703";
+
+    private void receiveUberSms() {
+        byte[] pdu = new byte[UBER_PDU.length() / 2];
+        for (int i = 0; i < pdu.length; i++) {
+            pdu[i] = (byte) Integer.parseInt(UBER_PDU.substring(2 * i, 2 * i + 2), 16);
+        }
+        new SmsReceiver().onReceive(app, new Intent("android.provider.Telephony.SMS_RECEIVED")
+                .putExtra("pdus", new Object[] {pdu}).putExtra("format", "3gpp"));
+        idle();
+    }
+
+    @Test
+    public void anSmsArrivingWhileTheListIsOpenIsShownAtOnce() {
+        MainActivity a = main();
+        enter(a, R.id.amount_input, "12");
+
+        receiveUberSms();
+
+        assertEquals("saved", 1, store.all().size());
+        assertEquals("shown", 1, adapter(a).getCount());
+        assertEquals("uber.rides", text(row(a, 0).findViewById(R.id.row_merchant)));
+        assertEquals("typing is kept", "12", text(a.findViewById(R.id.amount_input)));
+    }
+
+    @Test
+    public void anSmsArrivingAfterTheListIsClosedIsStillSaved() {
+        main();
+        screens.remove(0).pause().stop().destroy();
+
+        receiveUberSms();
+
+        assertEquals(1, store.all().size());
+    }
+
+    // ---- the clock and icons in the status bar ----
+
+    private void assertStatusBar(boolean darkIcons) {
+        TypedArray theme = main().obtainStyledAttributes(new int[] {
+                android.R.attr.windowLightStatusBar});
+        assertEquals("dark icons", darkIcons, theme.getBoolean(0, false));
+        theme.recycle();
+        theme = main().obtainStyledAttributes(new int[] {android.R.attr.statusBarColor});
+        int bar = theme.getColor(0, 0);
+        theme.recycle();
+        theme = main().obtainStyledAttributes(new int[] {android.R.attr.colorBackground});
+        assertEquals("the bar matches the screen", theme.getColor(0, 1), bar);
+        theme.recycle();
+    }
+
+    @Test
+    @Config(qualifiers = "notnight")
+    public void statusBarIconsAreDarkOnALightScreen() {
+        assertStatusBar(true);
+    }
+
+    @Test
+    @Config(qualifiers = "night")
+    public void statusBarIconsAreLightOnADarkScreen() {
+        assertStatusBar(false);
+    }
+
     // ---- find_064: the fields must not filter invalid text into a valid amount ----
 
     @Test
@@ -295,6 +377,31 @@ public class MainActivityTest {
         assertEquals(0, store.all().size());
     }
 
+    @Test
+    public void rotatingDuringAScanStillShowsItsResult() throws Exception {
+        Robolectric.buildContentProvider(SlowSmsProvider.class).create("sms");
+        inbox(BANK, UPI, SENT);
+        grantSms();
+        SlowSmsProvider.gate = new CountDownLatch(1);
+        ActivityController<MainActivity> screen =
+                Robolectric.buildActivity(MainActivity.class).setup();
+        screens.add(screen);
+        click(screen.get(), R.id.scan_sms_button);
+
+        MainActivity before = screen.get();
+        screen.recreate();
+        idle();
+        MainActivity after = screen.get();
+        assertNotSame(before, after);
+        View button = after.findViewById(R.id.scan_sms_button);
+        assertFalse("a second scan could start", button.isEnabled());
+
+        SlowSmsProvider.gate.countDown();
+        awaitScan(after);
+        assertEquals(1, adapter(after).getCount());
+        assertTrue(button.isEnabled());
+    }
+
     // ---- find_071: landscape ----
 
     @Test
@@ -331,6 +438,40 @@ public class MainActivityTest {
     @Test
     public void backupIsNotAllowed() {
         assertEquals(0, app.getApplicationInfo().flags & ApplicationInfo.FLAG_ALLOW_BACKUP);
+    }
+
+    /** Since Android 12 a move to a new phone ignores allowBackup and follows these rules. */
+    @Test
+    public void nothingIsCopiedToAnotherPhoneOrTheCloud() throws Exception {
+        File manifest = new File("src/main/AndroidManifest.xml");
+        if (!manifest.exists()) {
+            manifest = new File("app/src/main/AndroidManifest.xml");
+        }
+        String xml = new String(Files.readAllBytes(manifest.toPath()), StandardCharsets.UTF_8);
+        assertTrue(xml.contains("android:dataExtractionRules=\"@xml/data_extraction_rules\""));
+
+        int rules = app.getResources().getIdentifier("data_extraction_rules", "xml",
+                app.getPackageName());
+        Map<String, Set<String>> excluded = new HashMap<>();
+        String section = "";
+        XmlResourceParser parser = app.getResources().getXml(rules);
+        while (parser.next() != XmlPullParser.END_DOCUMENT) {
+            if (parser.getEventType() != XmlPullParser.START_TAG) {
+                continue;
+            }
+            assertNotEquals("include", parser.getName());
+            if (parser.getName().equals("exclude")) {
+                excluded.computeIfAbsent(section, k -> new HashSet<>())
+                        .add(parser.getAttributeValue(null, "domain"));
+            } else {
+                section = parser.getName();
+            }
+        }
+        Set<String> everything = new HashSet<>(Arrays.asList("root", "file", "database",
+                "sharedpref", "external", "device_root", "device_file", "device_database",
+                "device_sharedpref"));
+        assertEquals(everything, excluded.get("cloud-backup"));
+        assertEquals(everything, excluded.get("device-transfer"));
     }
 
     /** Stands in for the system SMS provider. */
@@ -371,6 +512,22 @@ public class MainActivityTest {
         @Override
         public int update(Uri uri, ContentValues values, String selection, String[] args) {
             throw new UnsupportedOperationException();
+        }
+    }
+
+    /** Answers only once the gate is open. */
+    public static class SlowSmsProvider extends FakeSmsProvider {
+        static CountDownLatch gate;
+
+        @Override
+        public Cursor query(Uri uri, String[] projection, String selection, String[] args,
+                            String sortOrder) {
+            try {
+                gate.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                throw new RuntimeException(e);
+            }
+            return super.query(uri, projection, selection, args, sortOrder);
         }
     }
 

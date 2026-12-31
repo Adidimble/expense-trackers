@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="AppTheme" parent="android:style/Theme.DeviceDefault.DayNight" />
+    <style name="AppTheme" parent="android:style/Theme.DeviceDefault.DayNight">
+        <!-- Dark icons on a light screen, light icons on a dark one. -->
+        <item name="android:statusBarColor">?android:attr/colorBackground</item>
+        <item name="android:windowLightStatusBar">@bool/light_screen</item>
+    </style>
 </resources>

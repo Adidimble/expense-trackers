@@ -20,7 +20,14 @@ public final class SmsParser {
     private static final Pattern SPACES = Pattern.compile("[\\s\\u00A0\\u2007\\u202F]+");
     private static final Pattern RUPEE = regex(
             "(?<![a-z])(?:rs(?![a-z])\\.?|inr(?![a-z])\\.?|\u20B9) ?:? ?(?=\\d)");
-    private static final Pattern ABBREVIATION = regex("\\b(no|a/c|ac|acct)\\.");
+    private static final Pattern ABBREVIATION = regex("\\b(no|a/c|ac|acct|amt)\\.");
+    /** "Rs 4,150 (USD 50)": the bank has already converted it, so the rupees are what counts. */
+    private static final Pattern CONVERTED = regex(
+            "(\u20B9\\d[\\d,.]*) ?\\( ?(?:[a-z]{3}|[$\u20AC\u00A3\u00A5]) ?\\d[\\d,.]* ?\\)");
+    /** Headings that stand for the verb. */
+    private static final Pattern DEBIT_ALERT = regex("\\bdebit alert ?[!:.\\-]* ?(?=\u20B9\\d)");
+    private static final Pattern MONEY_TRANSFER = regex("\\bmoney transfer ?[:\\-]? ?"
+            + "(?=\u20B9[\\d,.]+ from (?:your )?(?:[a-z]+ ){0,3}?(?:a/c|acct|account|ac)\\b)");
     /** "Dr" meaning debited: only between a rupee amount and "from" an account, never the title. */
     private static final Pattern DR_MARKER = regex(
             "(\u20B9\\d+(?:,\\d+)*(?:\\.\\d+)?) ?dr(?![a-z])\\.? ?"
@@ -29,7 +36,7 @@ public final class SmsParser {
 
     // Advice appended to genuine alerts, removed before the message is judged.
     private static final Pattern NOT_YOU = regex(
-            "\\b(?:not you\\b|if not\\b|if (?:this |it )?(?:was|is) not\\b"
+            "\\b(?:not you\\b|not u(?= ?\\?)|if not\\b|if (?:this |it )?(?:was|is) not\\b"
                     // "Not approved by you? Call ...", without the "if".
                     + "|not (?:approved|authori[sz]ed|done|made) by (?:you|u)"
                     + "(?= ?\\?|,? (?:please )?(?:call|report|block|sms|contact)\\b)"
@@ -54,7 +61,7 @@ public final class SmsParser {
             "(?<![\\w\u20B9.,/\\-])\\d{4,8}(?![\\w/]|[.,\\-]\\d)");
 
     private static final Pattern SENTENCE_END =
-            Pattern.compile("(?<!\\b[A-Za-z])[.!?;](?= |$)");
+            Pattern.compile("(?<!\\b[A-Za-z])(?<!\\b(?i:mr|mrs|ms))[.!?;](?= |$)");
 
     private static final String FOREIGN_CODES =
             "(?:usd|eur|gbp|aed|sgd|aud|cad|jpy|chf|cny|hkd|thb|sar|qar|omr|kwd|bhd|nzd|zar"
@@ -150,7 +157,17 @@ public final class SmsParser {
                     + "|\\breceipt of (?:your |the )?(?:payment\\b|\u20B9)"
                     + "|\\backnowledges? (?:the )?receipt\\b"
                     + "|\\b(?:sent|paid|transferred) (?:to )?you\\b|\\bto you\\b"
-                    + "|\\bapply now\\b|\\bpre-?approved\\b");
+                    + "|\\bapply now\\b|\\bpre-?approved\\b"
+                    // A running total, whose expenses were each reported already.
+                    + "|\\btotal (?:amount |amt )?spen[td]\\b|\\bspent so far\\b"
+                    + "|\\bspent\\b[^;!?]*\\b(?:this|last|past|previous) (?:\\d+ )?"
+                    + "(?:day|week|month|quarter|year)s?\\b");
+    /** A standing instruction being set up; the "debit of" it names comes later. */
+    private static final Pattern MANDATE_SET_UP = regex(
+            "\\b(?:e-?mandate|mandate|auto-?pay|standing instruction)\\b.*"
+                    + "\\b(?:registered|created|set ?up|activated|modified)\\b"
+                    + "|\\b(?:registered|created|set ?up|activated|modified)\\b.*"
+                    + "\\b(?:e-?mandate|mandate|auto-?pay|standing instruction)\\b");
 
     /** After "sent": to the reader's email or phone, so it was a message, not money. */
     private static final Pattern SENT_TO_INBOX = regex(
@@ -167,10 +184,12 @@ public final class SmsParser {
 
     private static final Pattern VERB = regex(
             "\\b(?:debited|spent|sent|withdrawn|paid|deducted|charged|transferred"
-                    + "|debit of|purchase of|used(?= (?:for|at)\\b)"
-                    + "|withdrawal of(?= ?\u20B9\\d)|txn(?: of)?(?= ?\u20B9\\d))\\b");
+                    + "|debit of|^debit(?= ?\u20B9\\d)|purchase of|used(?= (?:for|at)\\b)"
+                    + "|withdrawal of(?= ?\u20B9\\d)|txn(?: of)?(?= ?\u20B9\\d)"
+                    + "|transaction number \\d+ for(?= ?\u20B9\\d))\\b");
     /** Verbs that are really nouns, so an offer can use them; they need an ACCOUNT. */
-    private static final Pattern NOUN_VERB = regex("^(?:purchase|withdrawal|txn)\\b");
+    private static final Pattern NOUN_VERB = regex(
+            "^(?:(?:purchase|withdrawal|txn|transaction)\\b|debit$)");
     /** A "Txn" or withdrawal that is money coming in, or has yet to be taken. */
     private static final Pattern UNSETTLED = regex(
             "\\b(?:credited|received|deposited)\\b"
@@ -178,8 +197,11 @@ public final class SmsParser {
     private static final Pattern ATM_WITHDRAWAL = regex("\\batm (?:cash )?withdrawal of\\b");
     /** Words before a verb that show the debit has not happened. */
     private static final Pattern NOT_COMPLETED = regex(
-            "\\b(?:will|shall|would|can|could|may|might|must|should|to|not|when|once|being|get)"
-                    + "(?: (?:be|get|have|been|being|also|now|automatically))*(?: auto)?[ -]?$"
+            "\\b(?:will|shall|would|can|could|might|must|should|to|not|when|once|being|get"
+                    // "12 May debited" is a date; "Rs 12 may be debited" is not.
+                    + "|(?<!\\d(?:st|nd|rd|th)?[ -])may|may(?= (?:be|get|have|also|now|soon)\\b))"
+                    + "(?: (?:be|get|have|been|being|also|now|soon|shortly|automatically))*"
+                    + "(?: auto)?[ -]?$"
                     + "|\\b(?:upcoming|scheduled|forthcoming|due for)"
                     + "(?: (?:for|to|be|a|an|the|auto|atm|cash))*[ -]?$");
     /** Money arriving in the reader's own account; an explicit "debited" overrides it. */
@@ -201,12 +223,13 @@ public final class SmsParser {
                     + "|\\b(?:sent|paid|transferred|deposited) by "
                     + "(?!(?:you|your|ur|upi|imps|neft|rtgs|card|debit|credit|cash|cheque|net ?banking)\\b)"
                     + "(?:(?! from )[^.;]){1,60}? credited (?:to|in|into)\\b");
+    private static final String MONTH = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)";
     /** An amount with no currency marker, trusted only straight after "debited by/for/with". */
     private static final Pattern BARE_AMOUNT = regex(
             "\\bdebited (?:by|for|with) (\\d+(?:,\\d+)*(?:\\.\\d+)?)"
                     // Not part of a longer token, date or account number.
                     + "(?![a-z0-9_/*@%]|[.,:\\-][a-z0-9]| ?[x*]{2}"
-                    + "| ?(?:(?:st|nd|rd|th) )?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)"
+                    + "| ?(?:(?:st|nd|rd|th) )?" + MONTH
                     + "[a-z]*\\b"
                     + "| ?" + FOREIGN_CODES + "\\b| ?[$\u20AC\u00A3\u00A5])");
     private static final Pattern CREDIT = regex("\\b(?:credited|received|deposited)\\b");
@@ -222,11 +245,22 @@ public final class SmsParser {
     private static final Pattern TRAILING_BALANCE = regex(
             "^ (?:is )?(?:the |your )?(?:avl|avbl|available)\\b[^\u20B90-9]{0,15}(?:\\.|$)");
 
+    /** After an amount that was due: it has been paid. */
+    private static final Pattern NOW_PAID = regex(
+            "^ (?:has been|was) (?:successfully )?(?:debited|deducted|paid)\\b");
+
     private static final Pattern VPA = regex(
             "\\bvpa[ :\\-]{0,3}([a-z0-9._\\-]+@[a-z0-9._\\-]*[a-z0-9])");
     /** Where a merchant name may start, in order of preference. */
     private static final Pattern[] MERCHANT_LEADS = {
-        regex("\\bat "), regex("\\bto (?:vpa )?"), regex("\\btowards "), regex("\\binfo ?[:\\-] ?")
+        regex("\\bat "),
+        // Not where a sentence starts, as in "To stop these alerts"; "Cr. to NAME" is no start.
+        regex("(?:(?<=\\bcr\\. )|(?<!^|[.!?;] ))\\bto (?:vpa )?"),
+        regex("\\btowards "), regex("\\binfo ?[:\\-] ?"),
+        // Axis: "UPI/P2M/601234567890/SWIGGY" and "10:20:30 IST SWIGGY".
+        regex("\\bupi/p2[am]/\\d+/"), regex("\\d:\\d\\d:\\d\\d ist "),
+        // ICICI: "on 12-Jan-26 on Amazon Pay".
+        regex("\\bon \\d{1,2}-[a-z]{3}-\\d{2,4} on ")
     };
     /** A customer-help sentence, whose address or number is never the merchant. */
     private static final Pattern HELP = regex(
@@ -234,7 +268,7 @@ public final class SmsParser {
                     + "|call|visit)\\b");
     private static final Pattern MERCHANT_END = regex(
             " (?:on|via|ref|refno|upi|avl|avbl|available|bal|is|was|has|from|using|dated|for"
-                    + "|with|by|thru|through|not|if|info|could|will|would|shall|did)\\b"
+                    + "|with|by|thru|through|not|if|as|info|could|will|would|shall|did)\\b"
                     + "| (?:failed|failure|declined|reversed|unsuccessful|rejected|cancelled"
                     // "was not approved" and "has not been approved" already end at "was" or "has".
                     + "|canceled|insufficient|denied)\\b"
@@ -243,7 +277,7 @@ public final class SmsParser {
                     + "|wasn['\u2019]t|hasn['\u2019]t|unable to|bounced)(?= |$)"
                     + "| credited back\\b| ?(?=\u20B9\\d)"
                     + "| returned (?:back )?(?:to|into|in) (?:your|ur|source)\\b"
-                    + "| and (?=credited|debited)| ?[,;(!?|]|(?<!\\b[a-z])\\.(?= |$)| - ");
+                    + "| and (?=credited|debited)| ?[,;(!?|]|(?<!\\b(?:[a-z]|mr|mrs|ms))\\.(?= |$)| - ");
     /** Connector words left at the end of a name, as in "LIC premium of". */
     private static final Pattern DANGLING = regex("(?: (?:of|for|with|by))+$");
     private static final Pattern NOT_A_MERCHANT = regex(
@@ -252,7 +286,7 @@ public final class SmsParser {
                     + "|process$"
                     // "up to 15% back": a rate, not a payee.
                     + "|\\d+ ?%(?: (?:back|off|on)\\b|$)"
-                    + "|\\d{1,2}[:/\\-]|\\d+$|\u20B9)");
+                    + "|\\d{1,2}[:/\\-](?:\\d|" + MONTH + ")|\\d+$|\u20B9)");
     /** The "; NAME credited" form. */
     private static final Pattern PAYEE_CREDITED = regex(
             "; ?([a-z0-9][a-z0-9 .&'\\-]{0,58}?) credited\\b");
@@ -296,7 +330,10 @@ public final class SmsParser {
         String text = SPACES.matcher(body).replaceAll(" ").trim();
         text = RUPEE.matcher(text).replaceAll("\u20B9");
         text = ABBREVIATION.matcher(text).replaceAll("$1");
+        text = CONVERTED.matcher(text).replaceAll("$1");
         text = DR_MARKER.matcher(text).replaceAll("$1 debited ");
+        text = DEBIT_ALERT.matcher(text).replaceAll("Debit ");
+        text = MONEY_TRANSFER.matcher(text).replaceAll("Transferred ");
         // Checked before the cut, after which no later step can see the code.
         Matcher notYou = NOT_YOU.matcher(text);
         while (notYou.find()) {
@@ -415,6 +452,10 @@ public final class SmsParser {
                     && BILL_NOTICE.matcher(sentence).find()) {
                 continue;
             }
+            if (verb.group().equalsIgnoreCase("debit of")
+                    && MANDATE_SET_UP.matcher(sentence).find()) {
+                continue;
+            }
             if (NOUN_VERB.matcher(verb.group()).find() && !ACCOUNT.matcher(original).find()) {
                 continue;
             }
@@ -463,7 +504,7 @@ public final class SmsParser {
                     ? before[i].substring(0, before[i].length() - 1) : before[i];
             // Only the last part of a dotted label matters, as in "Avl.Bal".
             if (BALANCE_LABELS.contains(word.substring(word.lastIndexOf('.') + 1))) {
-                return true;
+                return !(word.equals("due") && NOW_PAID.matcher(sentence.substring(end)).find());
             }
             // Account numbers and dates may sit between a label and its amount.
             boolean number = word.matches("[x*]*[0-9].*|[x*]+[0-9]+") && word.indexOf('\u20B9') < 0;

@@ -32,10 +32,13 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Quick entry, month total and expense list. Reloads in onResume. */
+/** Quick entry, month total and expense list. Reloads in onResume and when an SMS adds one. */
 public class MainActivity extends Activity {
     public static final int REQUEST_SMS = 1;
     private static final String STATE_PICKED_DAY = "picked_day";
+
+    /** The screen in view, if any. Main thread only. */
+    private static MainActivity visible;
 
     private final ExpenseAdapter adapter = new ExpenseAdapter();
     private ExpenseStore store;
@@ -48,6 +51,13 @@ public class MainActivity extends Activity {
     private DatePickerDialog datePicker;
     /** Null means 'now'. */
     private LocalDate pickedDate;
+    /** Null when no scan is running. */
+    private Scan scan;
+
+    /** A running scan. It outlives a rotation and reports to the screen then showing. */
+    private static final class Scan {
+        MainActivity screen;
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -83,6 +93,38 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(this, EditExpenseActivity.class)
                         .putExtra(EditExpenseActivity.EXTRA_EXPENSE_ID,
                                 adapter.getItem(position).id())));
+
+        scan = (Scan) getLastNonConfigurationInstance();
+        if (scan != null) {
+            scan.screen = this;
+            scanButton.setEnabled(false);
+        }
+    }
+
+    @Override
+    public Object onRetainNonConfigurationInstance() {
+        return scan;
+    }
+
+    /** Shows an expense that was added while the list may be open. Main thread only. */
+    static void onExpenseAdded() {
+        if (visible != null) {
+            visible.reload();
+        }
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        visible = this;
+    }
+
+    @Override
+    protected void onStop() {
+        if (visible == this) {
+            visible = null;
+        }
+        super.onStop();
     }
 
     @Override
@@ -103,6 +145,9 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         if (datePicker != null) {
             datePicker.dismiss();
+        }
+        if (scan != null) {
+            scan.screen = null;
         }
         store.close();
         super.onDestroy();
@@ -175,9 +220,12 @@ public class MainActivity extends Activity {
     }
 
     private void startScan() {
-        if (!scanButton.isEnabled()) {
+        if (scan != null) {
             return;
         }
+        Scan running = new Scan();
+        running.screen = this;
+        scan = running;
         scanButton.setEnabled(false);
         Context appContext = getApplicationContext();
         Handler main = new Handler(Looper.getMainLooper());
@@ -195,14 +243,16 @@ public class MainActivity extends Activity {
                 added = -1;
             }
             int result = added;
-            main.post(() -> onScanFinished(result));
+            main.post(() -> {
+                if (running.screen != null) {
+                    running.screen.onScanFinished(result);
+                }
+            });
         }).start();
     }
 
     private void onScanFinished(int added) {
-        if (isDestroyed()) {
-            return;
-        }
+        scan = null;
         showStatus(added < 0 ? getString(R.string.scan_failed)
                 : getResources().getQuantityString(R.plurals.sms_added, added, added));
         scanButton.setEnabled(true);

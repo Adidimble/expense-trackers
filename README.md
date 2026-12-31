@@ -1,6 +1,6 @@
 # Expense Trackers
 
-A small, offline Android app (Android 8.0 or newer) for recording expenses in rupees. You can add, edit and delete expenses by hand and, if you allow it, detect them from bank debit SMS. Nothing leaves the phone. There is no backup, so uninstalling the app erases all data.
+A small, offline Android app (Android 8.0 or newer) for recording expenses in rupees. You can add, edit and delete expenses by hand and, if you allow it, detect them from bank debit SMS. Nothing leaves the phone. There is no backup, and Android is told not to copy the data to the cloud or to a new phone, so uninstalling the app erases it.
 
 ## Use
 
@@ -32,8 +32,7 @@ Uninstalling the app erases all data. Debug APKs built on different machines may
 
 ## Still to check on a real phone
 
-The automated tests run on a simulated Android, so check these by hand:
+The permission prompt, SMS arriving with the app open and closed, rescanning and the screen layout were checked by hand on an Android 14 emulator with made-up messages. On your own phone, check that:
 
-- The permission prompt appears on the first **Scan SMS**, and both allowing and refusing behave sensibly.
-- A real bank debit SMS that arrives while the app is closed shows up in the list, and a later scan does not add it twice.
-- The screens fit, with nothing hidden behind the system bars or the keyboard.
+- Your own bank's debit SMS are detected with the right amount and merchant. Banks word them differently, and one that is not recognised is skipped.
+- An SMS that arrives while the app is closed shows up in the list. Some phones stop apps in the background; **Scan SMS** picks up anything missed.

@@ -46,7 +46,10 @@ public class SmsReceiver extends BroadcastReceiver {
         }
         ExpenseStore store = new ExpenseStore(context.getApplicationContext());
         try {
-            SmsImporter.process(store, sender, body.toString(), parts[0].getTimestampMillis());
+            if (SmsImporter.process(store, sender, body.toString(),
+                    parts[0].getTimestampMillis())) {
+                MainActivity.onExpenseAdded();
+            }
         } finally {
             store.close();
         }

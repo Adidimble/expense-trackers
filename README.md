@@ -18,17 +18,35 @@ To build only the debug APK, run `gradle :app:assembleDebug`.
 
 The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
+## Signing
+
+Use the release APK on your own phone. It is signed with one permanent key, so every later release APK installs over it and keeps your expenses:
+
+    gradle :app:assembleRelease
+
+The APK is written to `app/build/outputs/apk/release/app-release.apk`. To publish an update, raise `versionCode` in `app/build.gradle` first.
+
+The key is not in this repository. The build reads `expense-trackers-signing/signing.properties` in your home folder, or the file named by the `EXPENSE_TRACKERS_SIGNING` environment variable:
+
+    storeFile=expense-trackers.p12
+    keyAlias=expense-trackers
+    password=...
+
+`storeFile` is relative to that file. Without it, the release APK is unsigned (`app-release-unsigned.apk`) and Android will not install it.
+
+**Back up that folder somewhere private.** If the key is lost, no update can be installed over the app, and anyone who has the key can sign an app that replaces yours.
+
 ## Install on your phone
 
 **Over USB:** turn on Developer options and USB debugging, connect the phone, then run
 
-    adb install -r app/build/outputs/apk/debug/app-debug.apk
+    adb install -r app/build/outputs/apk/release/app-release.apk
 
 **From the file:** copy the APK to the phone, open it and allow installs from that app. Google Play Protect may block an APK that requests SMS permissions when it is opened from a browser, chat app or file manager. If so, install over USB.
 
 If the SMS permission cannot be granted, open the app's App info screen, choose **Allow restricted settings** from the menu, then try again.
 
-Uninstalling the app erases all data. Debug APKs built on different machines may be signed with different keys, and an APK signed with a different key cannot update the installed app. Android refuses the update, and uninstalling first erases all expenses.
+Uninstalling the app erases all data. Debug APKs, including the one GitHub builds, are signed with a throwaway key that differs between machines. Android will not install one over the release APK or the other way round, and uninstalling first erases all expenses.
 
 ## Still to check on a real phone
 

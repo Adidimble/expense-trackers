@@ -1,9 +1,29 @@
 plugins { id 'com.android.application' }
+
+// The release key lives outside the project and is never committed. See "Signing" in the README.
+def signingFile = new File(System.getenv('EXPENSE_TRACKERS_SIGNING')
+        ?: "${System.getProperty('user.home')}/expense-trackers-signing/signing.properties")
+def signing = new Properties()
+if (signingFile.exists()) {
+    signingFile.withInputStream { signing.load(it) }
+}
+
 android {
     namespace 'dev.minifactory.expensetrackers'
     compileSdk 35
     defaultConfig { applicationId 'dev.minifactory.expensetrackers'; minSdk 26; targetSdk 35; versionCode 1; versionName '1.0' }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    if (!signing.isEmpty()) {
+        signingConfigs {
+            release {
+                storeFile new File(signingFile.parentFile, signing.getProperty('storeFile'))
+                storePassword signing.getProperty('password')
+                keyAlias signing.getProperty('keyAlias')
+                keyPassword signing.getProperty('password')
+            }
+        }
+        buildTypes { release { signingConfig signingConfigs.release } }
+    }
     testOptions { unitTests { includeAndroidResources = true } }
 }
 dependencies {

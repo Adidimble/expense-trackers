@@ -2,5 +2,9 @@
 build/
 local.properties
 *.apk
+*.p12
+*.jks
+*.keystore
+signing.properties
 .idea/
 *.iml
